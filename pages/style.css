@@ -1749,3 +1749,315 @@ button.primary:disabled {
     padding: 0 16px 16px;
   }
 }
+
+/* Answer picker: the candidate weeks as a calendar (default when candidates span days), or the
+   date-grouped list. Both edit the same answers. */
+.answer-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 14px;
+}
+.answer-brush,
+.answer-view {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: calc(var(--radius-control) + 3px);
+  background: var(--surface);
+}
+#answer-brush-label {
+  padding: 0 8px 0 7px;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+.answer-brush label,
+.answer-view button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+.answer-view {
+  margin-left: auto;
+}
+.answer-view button {
+  min-height: 38px;
+  font-size: 13px;
+}
+.answer-brush label.chosen,
+.answer-view button.chosen {
+  background: var(--base);
+  color: var(--main);
+  box-shadow:
+    0 1px 2px color-mix(in srgb, var(--text) 12%, transparent),
+    0 1px 1px color-mix(in srgb, var(--text) 6%, transparent);
+}
+.answer-brush label.chosen .answer-mark {
+  stroke-width: 2.4;
+}
+.answer-brush label:has(input:focus-visible) {
+  outline: 3px solid var(--main);
+  outline-offset: 2px;
+}
+.answer-brush label:active,
+.answer-view button:active {
+  transform: scale(0.97);
+}
+.answer-calendar {
+  container-type: inline-size;
+  margin-top: 16px;
+}
+.answer-month {
+  margin: 14px 0 6px;
+  font-size: 14px;
+  letter-spacing: 0;
+}
+.answer-calendar .calendar-week + .answer-month {
+  margin-top: 2px;
+}
+.answer-gap {
+  margin: 2px 0 6px;
+  text-align: center;
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+.answer-week {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  margin-bottom: 4px;
+}
+.answer-day {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 4px;
+  border-radius: var(--radius-control);
+  background: var(--surface);
+}
+.answer-day.empty {
+  padding: 6px 10px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.answer-date {
+  min-height: 28px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: var(--radius-badge);
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  transition: background-color 150ms var(--ease-out);
+}
+/* A candidate: its answer mark (or 未) and time. Unanswered reads as an empty dashed slot. */
+.answer-chip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 2px 4px;
+  min-width: 0;
+  min-height: 36px;
+  padding: 4px 2px;
+  border: 1px dashed var(--border);
+  border-radius: var(--radius-badge);
+  background: var(--base);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background-color 150ms var(--ease-out),
+    color 150ms var(--ease-out),
+    transform 100ms var(--ease-out);
+}
+.answer-chip .answer-mark {
+  flex: none;
+  stroke-width: 2.4;
+}
+.answer-chip-empty {
+  font-size: 12px;
+}
+.answer-chip.yes {
+  border-color: transparent;
+  background: var(--main-tint-strong);
+  color: var(--main);
+}
+.answer-chip.maybe {
+  border-color: transparent;
+  background: var(--warning-surface);
+  color: var(--warning);
+}
+.answer-chip.no {
+  border-color: transparent;
+  background: color-mix(in srgb, var(--text) 8%, var(--surface));
+  color: var(--text-muted);
+}
+.answer-chip[data-missing] {
+  border: 1px solid var(--danger);
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+.answer-chip:active {
+  transform: scale(0.94);
+}
+/* The end time joins the chip only when a day cell is wide enough to keep it on one line. */
+/* The smallest phones keep the three answers; the label stays as the group's accessible name. */
+@media (max-width: 400px) {
+  #answer-brush-label {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@container (max-width: 759px) {
+  .answer-chip .time-chip-end {
+    display: none;
+  }
+}
+@container (max-width: 559px) {
+  .answer-week {
+    gap: 2px;
+  }
+  .answer-day {
+    padding: 2px;
+  }
+  .answer-day.empty {
+    padding: 6px 4px;
+  }
+  .answer-chip {
+    flex-direction: column;
+    gap: 0;
+    min-height: 40px;
+    padding: 4px 0;
+    font-size: 12px;
+    letter-spacing: -0.02em;
+  }
+}
+.answer-list-date {
+  margin: 18px 0 0;
+  padding-bottom: 2px;
+  font-size: 13px;
+  letter-spacing: 0;
+}
+.answer-list .answer-columns + div .answer-list-date {
+  margin-top: 4px;
+}
+.missing-label {
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--radius-badge);
+  background: var(--danger-surface);
+  color: var(--danger);
+  font-size: 12px;
+  font-weight: 600;
+}
+.answer-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin-top: 14px;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.answer-progress strong {
+  font-size: 16px;
+}
+.answer-progress .text-button {
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.answer-missing {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 12px;
+  padding-block: 8px;
+}
+.answer-missing .text-button {
+  min-height: 44px;
+  color: var(--danger);
+  font-weight: 600;
+}
+#answer-brush-label,
+.answer-brush label,
+.answer-view button {
+  white-space: nowrap;
+}
+@media (max-width: 560px) {
+  .answer-brush {
+    flex: 1 1 100%;
+  }
+  .answer-brush label {
+    flex: 1;
+    justify-content: center;
+    padding: 0 8px;
+  }
+}
+@media (hover: hover) and (pointer: fine) {
+  .answer-date:hover {
+    background: var(--main-tint);
+    color: var(--main);
+  }
+  .answer-brush label:not(.chosen):hover,
+  .answer-view button:not(.chosen):hover {
+    color: var(--main);
+  }
+  .answer-chip:not(.yes, .maybe, .no, [data-missing]):hover {
+    border-color: var(--main);
+    color: var(--main);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .answer-brush label,
+  .answer-view button,
+  .answer-date,
+  .answer-chip {
+    transition: none;
+  }
+  .answer-brush label:active,
+  .answer-view button:active,
+  .answer-chip:active {
+    transform: none;
+  }
+}
+@media (prefers-contrast: more) {
+  .answer-chip.yes,
+  .answer-chip.maybe,
+  .answer-chip.no {
+    border-color: currentColor;
+  }
+}
