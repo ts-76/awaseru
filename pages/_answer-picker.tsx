@@ -187,10 +187,7 @@ export function AnswerPicker({
                                 <span className="answer-chip-empty">未</span>
                               )}
                               <span className="answer-chip-time">
-                                {/* Very narrow days break after the colon instead of spilling out. */}
-                                {slots[i].slice(11, 14)}
-                                <wbr />
-                                {slots[i].slice(14, 16)}
+                                {slots[i].slice(11, 16)}
                                 {slotEnds?.[i] && (
                                   <span className="time-chip-end">
                                     –{slotEnds[i].slice(11, 16)}

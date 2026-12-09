@@ -1902,10 +1902,7 @@ button.primary:disabled {
   stroke-width: 2.4;
 }
 .answer-chip-time {
-  min-width: 0;
-  max-width: 100%;
-  overflow-wrap: anywhere;
-  text-align: center;
+  white-space: nowrap;
 }
 .answer-chip-empty {
   font-size: 12px;
@@ -1941,6 +1938,22 @@ button.primary:disabled {
   }
   .answer-month {
     padding-inline: 10px;
+  }
+}
+/* At 375px and below the weeks keep a width where every time stays on one line, and the
+   calendar scrolls sideways inside the card instead (padding keeps focus rings unclipped). */
+@media (max-width: 375px) {
+  .answer-calendar {
+    overflow-x: auto;
+    margin: 8px -18px 0;
+    padding: 8px 10px;
+  }
+  .answer-calendar .calendar-week,
+  .answer-week {
+    min-width: 304px;
+  }
+  .answer-month {
+    padding-inline: 8px;
   }
 }
 /* The smallest phones keep the three answers; the label stays as the group's accessible name. */
