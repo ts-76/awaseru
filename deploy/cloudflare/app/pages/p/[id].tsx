@@ -15,6 +15,20 @@ import {
   readKey,
   Visibility,
 } from "../_ui";
+import {
+  answerContext,
+  applyAnswerFill,
+  fillInputSchema,
+  registerWebMcpTools,
+  type AnswerForm,
+} from "../_webmcp";
+type SaveResult =
+  | { saved: true; message: string; response: AnswerForm | null }
+  | { saved: false; message: string };
+function savedFields(poll: PublicPoll, responseId: string): AnswerForm | null {
+  const r = poll.responses.find((v) => v.id === responseId);
+  return r ? { name: r.name, comment: r.comment, answers: r.answers } : null;
+}
 export default function PollPage({ id }: Props) {
   const [poll, setPoll] = useState<PublicPoll | null>(null),
     [error, setError] = useState(""),
@@ -116,6 +130,107 @@ export default function PollPage({ id }: Props) {
       setCalendarPending(false);
     }
   }
+  const [assistNotice, setAssistNotice] = useState("");
+  // Agent tools are registered once per poll and read the latest page state from here.
+  const live = useRef({ poll, editing, name, comment, answers });
+  live.current = { poll, editing, name, comment, answers };
+  const saveRef = useRef<(form: AnswerForm) => Promise<SaveResult>>(async () => ({
+    saved: false,
+    message: "日程調整を読み込んでいます。",
+  }));
+  const loaded = poll?.id === id;
+  useEffect(() => {
+    if (!loaded) return;
+    const controller = new AbortController();
+    registerWebMcpTools(
+      [
+        {
+          name: "get_poll_for_answer",
+          title: "日程調整の候補を確認",
+          description:
+            "この日程調整の題名・説明・受付状態・候補日時（日本時間）・候補ごとの○△×の人数と、回答フォームの入力中の内容を返します。fill_answer_form の candidate にはここで返す番号を使います。",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          annotations: { readOnlyHint: true, untrustedContentHint: true },
+          async execute() {
+            const { poll, editing, name, comment, answers } = live.current;
+            if (!poll) throw new Error("日程調整を読み込んでいます。");
+            return answerContext(
+              poll,
+              { mode: editing ? "edit" : "new", name, comment, answers },
+              dateLabel,
+            );
+          },
+        },
+        {
+          name: "fill_answer_form",
+          title: "回答フォームに入力",
+          description:
+            "回答フォームに名前・コメント・候補ごとの○△×（yes/maybe/no）を入力します。保存はしません。回答者が画面で確認して送信するか、回答者の同意を得て submit_answer で送信します。",
+          inputSchema: fillInputSchema,
+          async execute(input) {
+            const { poll, editing, name, comment, answers } = live.current;
+            if (!poll) throw new Error("日程調整を読み込んでいます。");
+            const result = applyAnswerFill(poll, { name, comment, answers }, input);
+            live.current = { ...live.current, ...result.form };
+            setName(result.form.name);
+            setComment(result.form.comment);
+            setAnswers(result.form.answers);
+            setSuccess("");
+            setAssistNotice(
+              "AIアシスタントが回答を入力しました。内容を確認してから送信してください。",
+            );
+            document
+              .getElementById("answer-heading")
+              ?.scrollIntoView({ behavior: scrollBehavior() });
+            return {
+              filled: true,
+              submitted: false,
+              mode: editing ? "edit" : "new",
+              unansweredCandidates: result.unansweredCandidates,
+              nextStep: result.unansweredCandidates.length
+                ? "未選択の候補があります。すべての候補に回答してから送信します。"
+                : "回答者が画面で確認して送信するか、回答者の同意を得て submit_answer で送信します。",
+            };
+          },
+        },
+        {
+          name: "submit_answer",
+          title: "回答を送信",
+          description:
+            "回答フォームの内容を保存します。name・comment・answers を指定すると、fill_answer_form と同じ規則で入力してから保存します。保存した名前・回答・コメントは、参加URLを知っている人全員に公開されます。すべての候補に回答が必要です。回答者の同意を得てから呼んでください。",
+          inputSchema: fillInputSchema,
+          annotations: { consequentialHint: true },
+          async execute(input) {
+            const { poll, editing, name, comment, answers } = live.current;
+            if (!poll) throw new Error("日程調整を読み込んでいます。");
+            let form: AnswerForm = { name, comment, answers };
+            if (input && Object.keys(input).length) {
+              form = applyAnswerFill(poll, form, input).form;
+              live.current = { ...live.current, ...form };
+              setName(form.name);
+              setComment(form.comment);
+              setAnswers(form.answers);
+            } else if (poll.status !== "open")
+              throw new Error("この日程調整は回答を受け付けていません。");
+            if (!form.name.trim()) throw new Error("名前を入力してください。");
+            const result = await saveRef.current(form);
+            if (!result.saved) throw new Error(result.message);
+            setAssistNotice(
+              "AIアシスタントが回答を送信しました。内容が違う場合は、このまま編集して更新してください。",
+            );
+            return {
+              submitted: true,
+              mode: editing ? "updated" : "created",
+              message: result.message,
+              response: result.response,
+            };
+          },
+        },
+      ],
+      controller.signal,
+    );
+    return () => controller.abort();
+  }, [id, loaded]);
   const request = useRef<{ editKey: string; idempotencyKey: string } | null>(null);
   const snapshot = useRef<unknown>(null);
   const successRef = useRef<HTMLParagraphElement>(null);
@@ -159,49 +274,61 @@ export default function PollPage({ id }: Props) {
       setError((e as Error).message);
     }
   }
-  async function submit(e: React.SubmitEvent) {
+  const saving = useRef(false);
+  function submit(e: React.SubmitEvent) {
     e.preventDefault();
-    if (!poll) return;
+    void saveAnswer({ name, comment, answers });
+  }
+  /** Saves the given form with the existing APIs; the submit button and the agent tool share it. */
+  async function saveAnswer(form: AnswerForm): Promise<SaveResult> {
+    const { poll, editing } = live.current;
+    if (!poll) return { saved: false, message: "日程調整を読み込んでいます。" };
+    if (saving.current) return { saved: false, message: "保存しています。完了を待ってください。" };
     setError("");
     setSuccess("");
-    if (answers.some((v) => !v)) {
-      setError("すべての候補で、○・△・×を選んでください。");
-      return;
+    setAssistNotice("");
+    if (form.answers.length !== poll.slots.length || form.answers.some((v) => !v)) {
+      const message = "すべての候補で、○・△・×を選んでください。";
+      setError(message);
+      return { saved: false, message };
     }
+    saving.current = true;
     setPending(true);
     try {
-      const body = { name, comment, answers, pollRevision: poll.revision };
+      const body = { ...form, pollRevision: poll.revision };
       if (editing) {
-        setPoll(
-          await api<PublicPoll>(
-            `/api/polls/${id}/responses/${editing.id}`,
-            "PATCH",
-            { ...body, revision: editing.revision },
-            editing.key,
-          ),
+        const next = await api<PublicPoll>(
+          `/api/polls/${id}/responses/${editing.id}`,
+          "PATCH",
+          { ...body, revision: editing.revision },
+          editing.key,
         );
+        setPoll(next);
         setEditing({ ...editing, revision: editing.revision + 1 });
-        setSuccess("回答を更新しました。");
-      } else {
-        if (!request.current)
-          request.current = { editKey: secret(), idempotencyKey: crypto.randomUUID() };
-        if (!snapshot.current) snapshot.current = { ...body, ...request.current };
-        const r = await api<{ poll: PublicPoll; responseId: string }>(
-          `/api/polls/${id}/responses`,
-          "POST",
-          snapshot.current,
-        );
-        setPoll(r.poll);
-        saveKey(`awaseru-edit-${id}-${r.responseId}`, request.current.editKey);
-        const saved = r.poll.responses.find((v) => v.id === r.responseId)!;
-        setName(saved.name);
-        setComment(saved.comment);
-        setAnswers(saved.answers);
-        snapshot.current = null;
-        setEditing({ id: r.responseId, key: request.current.editKey, revision: saved.revision });
-        location.hash = `response=${r.responseId}&edit=${request.current.editKey}`;
-        setSuccess("回答しました。");
+        const message = "回答を更新しました。";
+        setSuccess(message);
+        return { saved: true, message, response: savedFields(next, editing.id) };
       }
+      if (!request.current)
+        request.current = { editKey: secret(), idempotencyKey: crypto.randomUUID() };
+      if (!snapshot.current) snapshot.current = { ...body, ...request.current };
+      const r = await api<{ poll: PublicPoll; responseId: string }>(
+        `/api/polls/${id}/responses`,
+        "POST",
+        snapshot.current,
+      );
+      setPoll(r.poll);
+      saveKey(`awaseru-edit-${id}-${r.responseId}`, request.current.editKey);
+      const saved = r.poll.responses.find((v) => v.id === r.responseId)!;
+      setName(saved.name);
+      setComment(saved.comment);
+      setAnswers(saved.answers);
+      snapshot.current = null;
+      setEditing({ id: r.responseId, key: request.current.editKey, revision: saved.revision });
+      location.hash = `response=${r.responseId}&edit=${request.current.editKey}`;
+      const message = "回答しました。";
+      setSuccess(message);
+      return { saved: true, message, response: savedFields(r.poll, r.responseId) };
     } catch (e) {
       if (
         (e as { status?: number; code?: string }).status === 422 ||
@@ -210,14 +337,17 @@ export default function PollPage({ id }: Props) {
         snapshot.current = null;
         request.current = null;
       }
-      setError(
+      const message =
         (e as Error).message +
-          (snapshot.current ? " 再度押すと、前回の送信内容で保存結果を確認します。" : ""),
-      );
+        (snapshot.current ? " 再度送信すると、前回の送信内容で保存結果を確認します。" : "");
+      setError(message);
+      return { saved: false, message };
     } finally {
+      saving.current = false;
       setPending(false);
     }
   }
+  saveRef.current = saveAnswer;
   async function state(status: string) {
     if (!poll) return;
     setPending(true);
@@ -409,6 +539,7 @@ export default function PollPage({ id }: Props) {
                             setComment(r.comment);
                             setAnswers(r.answers);
                             setSuccess("");
+                            setAssistNotice("");
                             document
                               .getElementById("answer-heading")
                               ?.scrollIntoView({ behavior: scrollBehavior() });
@@ -466,7 +597,11 @@ export default function PollPage({ id }: Props) {
                     </button>
                   </div>
                 )}
-
+              {assistNotice && (
+                <p className="notice" role="status">
+                  {assistNotice}
+                </p>
+              )}
               <label className="field">
                 お名前
                 <input
