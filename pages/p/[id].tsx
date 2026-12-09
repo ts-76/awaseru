@@ -5,7 +5,6 @@ import type { Props } from "./[id].server";
 import {
   api,
   secret,
-  marks,
   answerNames,
   AnswerMark,
   dateLabel,
@@ -15,6 +14,7 @@ import {
   readKey,
   Visibility,
 } from "../_ui";
+import { AnswerPicker } from "../_answer-picker";
 import {
   answerContext,
   applyAnswerFill,
@@ -43,7 +43,8 @@ export default function PollPage({ id }: Props) {
     [selected, setSelected] = useState(""),
     [adminMessage, setAdminMessage] = useState(""),
     [adminError, setAdminError] = useState(""),
-    [armed, setArmed] = useState<"finalized" | "closed" | null>(null);
+    [armed, setArmed] = useState<"finalized" | "closed" | null>(null),
+    [missingCheck, setMissingCheck] = useState(false);
   const [ownerAccess, setOwnerAccess] = useState<{ id: string; revision: number } | null>(null);
   const isOwner = ownerAccess?.id === id && ownerAccess.revision === poll?.revision;
   const canManage = !!admin || isOwner;
@@ -289,7 +290,9 @@ export default function PollPage({ id }: Props) {
     setAssistNotice("");
     if (form.answers.length !== poll.slots.length || form.answers.some((v) => !v)) {
       const message = "すべての候補で、○・△・×を選んでください。";
-      setError(message);
+      // Unanswered candidates are pointed out next to the submit button instead.
+      if (form.answers.length === poll.slots.length) setMissingCheck(true);
+      else setError(message);
       return { saved: false, message };
     }
     saving.current = true;
@@ -306,6 +309,7 @@ export default function PollPage({ id }: Props) {
         setPoll(next);
         setEditing({ ...editing, revision: editing.revision + 1 });
         const message = "回答を更新しました。";
+        setMissingCheck(false);
         setSuccess(message);
         return { saved: true, message, response: savedFields(next, editing.id) };
       }
@@ -327,6 +331,7 @@ export default function PollPage({ id }: Props) {
       setEditing({ id: r.responseId, key: request.current.editKey, revision: saved.revision });
       location.hash = `response=${r.responseId}&edit=${request.current.editKey}`;
       const message = "回答しました。";
+      setMissingCheck(false);
       setSuccess(message);
       return { saved: true, message, response: savedFields(r.poll, r.responseId) };
     } catch (e) {
@@ -408,6 +413,8 @@ export default function PollPage({ id }: Props) {
     calendarAccess.requestedAdmin === admin
       ? calendarAccess.links
       : null;
+  const unanswered = answers.filter((v) => !v).length;
+  const showMissing = missingCheck && unanswered > 0;
   const share = `${origin}/p/${id}`,
     best = Math.max(
       0,
@@ -611,37 +618,16 @@ export default function PollPage({ id }: Props) {
                   onChange={(e) => setName(e.target.value)}
                 />
               </label>
-              <fieldset className="answer-options">
-                <legend>
-                  候補日時 <span className="field-unit">日本時間</span>
-                </legend>
-                <div className="answer-columns" aria-hidden="true">
-                  <span>参加</span>
-                  <span>調整</span>
-                  <span>不可</span>
-                </div>
-                {poll.slots.map((s, i) => (
-                  <div className="answer-option-row" key={s}>
-                    <span id={`answer-${i}`}>
-                      {dateLabel(s, poll.slotEnds?.[poll.slots.indexOf(s)])}
-                    </span>
-                    <div className="choices" role="group" aria-labelledby={`answer-${i}`}>
-                      {Object.keys(marks).map((v) => (
-                        <button
-                          type="button"
-                          key={v}
-                          aria-label={`${dateLabel(s, poll.slotEnds?.[poll.slots.indexOf(s)])} ${answerNames[v as keyof typeof answerNames]}`}
-                          aria-pressed={answers[i] === v}
-                          className={answers[i] === v ? "chosen" : ""}
-                          onClick={() => setAnswers(answers.map((old, j) => (i === j ? v : old)))}
-                        >
-                          <AnswerMark value={v} />
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </fieldset>
+              <AnswerPicker
+                slots={poll.slots}
+                slotEnds={poll.slotEnds}
+                answers={answers}
+                onChange={(update) => {
+                  setAnswers(update);
+                  setSuccess("");
+                }}
+                showMissing={showMissing}
+              />
               <details className="optional-field">
                 <summary>{comment ? "コメントを編集" : "コメントを追加"}</summary>
                 <label className="field">
@@ -655,6 +641,27 @@ export default function PollPage({ id }: Props) {
                 </label>
               </details>
               <Visibility />
+              {showMissing && (
+                <p className="notice error answer-missing" role="alert">
+                  未回答が{unanswered}件あります。
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      const first = document.querySelector<HTMLElement>(
+                        ".answer-form [data-missing]",
+                      );
+                      const target = first?.matches("button")
+                        ? first
+                        : first?.querySelector<HTMLElement>("button");
+                      target?.focus({ preventScroll: true });
+                      first?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+                    }}
+                  >
+                    最初の未回答へ
+                  </button>
+                </p>
+              )}
               <button className="primary full" disabled={pending}>
                 {pending ? "保存しています…" : editing ? "回答を更新する" : "回答を送信する"}
               </button>
