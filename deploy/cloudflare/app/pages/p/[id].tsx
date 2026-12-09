@@ -32,6 +32,7 @@ function savedFields(poll: PublicPoll, responseId: string): AnswerForm | null {
 export default function PollPage({ id }: Props) {
   const [poll, setPoll] = useState<PublicPoll | null>(null),
     [error, setError] = useState(""),
+    [resultsError, setResultsError] = useState(""),
     [admin, setAdmin] = useState(""),
     [origin, setOrigin] = useState(""),
     [name, setName] = useState(""),
@@ -75,6 +76,7 @@ export default function PollPage({ id }: Props) {
     adminKey: string;
   } | null>(null);
   const [calendarPending, setCalendarPending] = useState(false);
+  const [calendarError, setCalendarError] = useState("");
   useEffect(() => {
     let cancelled = false;
     setCalendarAccess(null);
@@ -109,7 +111,7 @@ export default function PollPage({ id }: Props) {
   async function downloadCalendar() {
     if (!calendarAccess) return;
     setCalendarPending(true);
-    setError("");
+    setCalendarError("");
     try {
       const response = await fetch(calendarAccess.links.ics, {
         headers: calendarAccess.adminKey
@@ -126,7 +128,7 @@ export default function PollPage({ id }: Props) {
       link.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     } catch (e) {
-      setError((e as Error).message);
+      setCalendarError((e as Error).message);
     } finally {
       setCalendarPending(false);
     }
@@ -270,9 +272,9 @@ export default function PollPage({ id }: Props) {
   async function reload() {
     try {
       setPoll(await api<PublicPoll>(`/api/polls/${id}`));
-      setError("");
+      setResultsError("");
     } catch (e) {
-      setError((e as Error).message);
+      setResultsError((e as Error).message);
     }
   }
   const saving = useRef(false);
@@ -422,29 +424,21 @@ export default function PollPage({ id }: Props) {
     );
   return (
     <main className="poll-page">
-      <div className="poll-title">
-        <div>
-          <span className={`status ${poll.status}`}>
-            {poll.status === "open"
-              ? "回答受付中"
-              : poll.status === "closed"
-                ? "受付締切"
-                : "日程確定"}
-          </span>
+      <header className="poll-title">
+        <div className="poll-title-line">
           <h1>{poll.title}</h1>
-          {poll.description && <p className="description">{poll.description}</p>}
-        </div>
-        <div className="poll-actions">
-          {poll.status === "open" && (
-            <a className="primary answer-jump" href="#answer-heading">
-              回答する
-            </a>
+          {!(poll.status === "finalized" && poll.selectedSlot) && (
+            <span className={`status ${poll.status}`}>
+              {poll.status === "open"
+                ? "回答受付中"
+                : poll.status === "closed"
+                  ? "受付締切"
+                  : "日程確定"}
+            </span>
           )}
-          <button type="button" className="text-button" onClick={reload}>
-            最新の回答を確認
-          </button>
         </div>
-      </div>
+        {poll.description && <p className="description">{poll.description}</p>}
+      </header>
       {poll.status === "finalized" && poll.selectedSlot && (
         <div className="final-date">
           <span>日程確定</span>
@@ -475,24 +469,131 @@ export default function PollPage({ id }: Props) {
               </ul>
             </details>
           )}
+          <Notice error={calendarError} />
         </div>
       )}
-      <section className="share-section">
-        <h2>参加リンク</h2>
-        <Copy value={share} label="参加URL" />
-        {admin && (
-          <details>
-            <summary>管理リンク（主催者専用）</summary>
-            <Copy value={`${share}#admin=${admin}`} label="管理URL" />
-          </details>
-        )}
-      </section>
+      {poll.status === "open" && (
+        <section className="answer-form" aria-labelledby="answer-heading">
+          <h2 id="answer-heading" tabIndex={-1}>
+            {editing ? "回答を編集" : "回答する"}
+          </h2>
+          <form onSubmit={submit}>
+            {editing &&
+              poll.responses.find((r) => r.id === editing.id)?.revision !== editing.revision && (
+                <div className="notice">
+                  <p>
+                    この回答は別の画面で更新されています。入力内容は保持しています。現在の回答を一覧で確認してから、この入力で更新するか選んでください。
+                  </p>
+                  <button
+                    type="button"
+                    className="secondary"
+                    onClick={() => {
+                      const current = poll.responses.find((r) => r.id === editing.id);
+                      if (current) {
+                        setEditing({ ...editing, revision: current.revision });
+                        setSuccess(
+                          "最新の回答を確認しました。次に「回答を更新する」を押すと、保持している入力内容で上書きします。",
+                        );
+                      }
+                    }}
+                  >
+                    現在の回答を確認し、この入力で更新を続ける
+                  </button>
+                </div>
+              )}
+            {assistNotice && (
+              <p className="notice" role="status">
+                {assistNotice}
+              </p>
+            )}
+            <AnswerPicker
+              slots={poll.slots}
+              slotEnds={poll.slotEnds}
+              answers={answers}
+              onChange={(update) => {
+                setAnswers(update);
+                setSuccess("");
+              }}
+              showMissing={showMissing}
+            />
+            <div className="answer-details">
+              <label className="field">
+                お名前
+                <input
+                  required
+                  value={name}
+                  maxLength={40}
+                  onChange={(e) => setName(e.target.value)}
+                />
+              </label>
+              <details className="optional-field">
+                <summary>{comment ? "コメントを編集" : "コメントを追加"}</summary>
+                <label className="field">
+                  <span className="visually-hidden">コメント</span>
+                  <textarea
+                    maxLength={200}
+                    rows={2}
+                    value={comment}
+                    onChange={(e) => setComment(e.target.value)}
+                  />
+                </label>
+              </details>
+              <Visibility />
+              {showMissing && (
+                <p className="notice error answer-missing" role="alert">
+                  未回答が{unanswered}件あります。
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => {
+                      const first = document.querySelector<HTMLElement>(
+                        ".answer-form [data-missing]",
+                      );
+                      const target = first?.matches("button")
+                        ? first
+                        : first?.querySelector<HTMLElement>("button");
+                      target?.focus({ preventScroll: true });
+                      first?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
+                    }}
+                  >
+                    最初の未回答へ
+                  </button>
+                </p>
+              )}
+              <Notice error={error} />
+              <button className="primary full" disabled={pending}>
+                {pending ? "保存しています…" : editing ? "回答を更新する" : "回答を送信する"}
+              </button>
+              <p
+                ref={successRef}
+                className={success ? "answer-feedback notice success" : "answer-feedback"}
+                role="status"
+              >
+                {success}
+              </p>
+              {editing && (
+                <section className="edit-share" aria-labelledby="edit-share-heading">
+                  <h3 id="edit-share-heading">回答編集リンク（本人用）</h3>
+                  <Copy
+                    value={`${share}#response=${editing.id}&edit=${editing.key}`}
+                    label="回答編集URL"
+                  />
+                </section>
+              )}
+            </div>
+          </form>
+        </section>
+      )}
       <section className="results">
         <div className="section-heading">
           <h2>
             みんなの回答 <span className="count">{poll.responses.length}人</span>
           </h2>
+          <button type="button" className="text-button" onClick={reload}>
+            最新の回答を確認
+          </button>
         </div>
+        <Notice error={resultsError} />
         <div
           className="table-scroll"
           role="region"
@@ -536,7 +637,7 @@ export default function PollPage({ id }: Props) {
                     <th scope="row">
                       <span>{r.name}</span>
                       {r.comment && <small className="comment">{r.comment}</small>}
-                      {key && (
+                      {poll.status === "open" && key && (
                         <button
                           type="button"
                           className="edit-link"
@@ -547,9 +648,9 @@ export default function PollPage({ id }: Props) {
                             setAnswers(r.answers);
                             setSuccess("");
                             setAssistNotice("");
-                            document
-                              .getElementById("answer-heading")
-                              ?.scrollIntoView({ behavior: scrollBehavior() });
+                            const heading = document.getElementById("answer-heading");
+                            heading?.focus({ preventScroll: true });
+                            heading?.scrollIntoView({ behavior: scrollBehavior() });
                           }}
                         >
                           回答を編集
@@ -571,180 +672,76 @@ export default function PollPage({ id }: Props) {
           </table>
         </div>
       </section>
-      <Notice error={error} />
-      <div className={canManage ? "bottom-grid" : "bottom-grid solo"}>
-        <section className="answer-form" aria-labelledby="answer-heading">
-          <h2 id="answer-heading">{editing ? "回答を編集" : "回答する"}</h2>
-          {poll.status !== "open" ? (
-            <span className={`status ${poll.status}`}>
-              {poll.status === "closed" ? "受付締切" : "日程確定"}
-            </span>
-          ) : (
-            <form onSubmit={submit}>
-              {editing &&
-                poll.responses.find((r) => r.id === editing.id)?.revision !== editing.revision && (
-                  <div className="notice">
-                    <p>
-                      この回答は別の画面で更新されています。入力内容は保持しています。現在の回答を一覧で確認してから、この入力で更新するか選んでください。
-                    </p>
-                    <button
-                      type="button"
-                      className="secondary"
-                      onClick={() => {
-                        const current = poll.responses.find((r) => r.id === editing.id);
-                        if (current) {
-                          setEditing({ ...editing, revision: current.revision });
-                          setSuccess(
-                            "最新の回答を確認しました。次に「回答を更新する」を押すと、保持している入力内容で上書きします。",
-                          );
-                        }
-                      }}
-                    >
-                      現在の回答を確認し、この入力で更新を続ける
-                    </button>
-                  </div>
-                )}
-              {assistNotice && (
-                <p className="notice" role="status">
-                  {assistNotice}
-                </p>
-              )}
-              <label className="field">
-                お名前
-                <input
-                  required
-                  value={name}
-                  maxLength={40}
-                  onChange={(e) => setName(e.target.value)}
-                />
-              </label>
-              <AnswerPicker
-                slots={poll.slots}
-                slotEnds={poll.slotEnds}
-                answers={answers}
-                onChange={(update) => {
-                  setAnswers(update);
-                  setSuccess("");
-                }}
-                showMissing={showMissing}
-              />
-              <details className="optional-field">
-                <summary>{comment ? "コメントを編集" : "コメントを追加"}</summary>
-                <label className="field">
-                  <span className="visually-hidden">コメント</span>
-                  <textarea
-                    maxLength={200}
-                    rows={2}
-                    value={comment}
-                    onChange={(e) => setComment(e.target.value)}
-                  />
-                </label>
-              </details>
-              <Visibility />
-              {showMissing && (
-                <p className="notice error answer-missing" role="alert">
-                  未回答が{unanswered}件あります。
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => {
-                      const first = document.querySelector<HTMLElement>(
-                        ".answer-form [data-missing]",
-                      );
-                      const target = first?.matches("button")
-                        ? first
-                        : first?.querySelector<HTMLElement>("button");
-                      target?.focus({ preventScroll: true });
-                      first?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
-                    }}
-                  >
-                    最初の未回答へ
-                  </button>
-                </p>
-              )}
-              <button className="primary full" disabled={pending}>
-                {pending ? "保存しています…" : editing ? "回答を更新する" : "回答を送信する"}
-              </button>
-              <p
-                ref={successRef}
-                className={success ? "answer-feedback notice success" : "answer-feedback"}
-                role="status"
-              >
-                {success}
-              </p>
-              {editing && (
-                <section className="edit-share" aria-labelledby="edit-share-heading">
-                  <h3 id="edit-share-heading">回答編集リンク（本人用）</h3>
-                  <Copy
-                    value={`${share}#response=${editing.id}&edit=${editing.key}`}
-                    label="回答編集URL"
-                  />
-                </section>
-              )}
-            </form>
-          )}
-        </section>
-        {canManage && (
-          <aside className="admin-panel">
-            <h2>主催者の操作</h2>
-            <label className="field">
-              確定する日時
-              <select
-                value={selected}
-                disabled={pending}
-                onChange={(e) => {
-                  clearTimeout(armTimer.current);
-                  setArmed(null);
-                  setSelected(e.target.value);
-                }}
-              >
-                <option value="">候補から選択</option>
-                {poll.slots.map((s) => (
-                  <option key={s} value={s}>
-                    {dateLabel(s, poll.slotEnds?.[poll.slots.indexOf(s)])}
-                  </option>
-                ))}
-              </select>
-            </label>
+      <section className="share-section">
+        <h2>参加リンク</h2>
+        <Copy value={share} label="参加URL" />
+      </section>
+      {canManage && (
+        <aside className="admin-panel">
+          <h2>主催者の操作</h2>
+          <label className="field">
+            確定する日時
+            <select
+              value={selected}
+              disabled={pending}
+              onChange={(e) => {
+                clearTimeout(armTimer.current);
+                setArmed(null);
+                setSelected(e.target.value);
+              }}
+            >
+              <option value="">候補から選択</option>
+              {poll.slots.map((s) => (
+                <option key={s} value={s}>
+                  {dateLabel(s, poll.slotEnds?.[poll.slots.indexOf(s)])}
+                </option>
+              ))}
+            </select>
+          </label>
+          <button
+            type="button"
+            className="primary full"
+            disabled={pending || !selected}
+            onClick={() => confirmThen("finalized")}
+          >
+            {armed === "finalized" && selected
+              ? `${dateLabel(selected, poll.slotEnds?.[poll.slots.indexOf(selected)])}で確定する`
+              : "日程を確定"}
+          </button>
+          {poll.status === "open" ? (
             <button
               type="button"
-              className="primary full"
-              disabled={pending || !selected}
-              onClick={() => confirmThen("finalized")}
+              className="secondary full"
+              disabled={pending}
+              onClick={() => confirmThen("closed")}
             >
-              {armed === "finalized" && selected
-                ? `${dateLabel(selected, poll.slotEnds?.[poll.slots.indexOf(selected)])}で確定する`
-                : "日程を確定"}
+              {armed === "closed" ? `「${poll.title}」を締め切る` : "締切"}
             </button>
-            {poll.status === "open" ? (
-              <button
-                type="button"
-                className="secondary full"
-                disabled={pending}
-                onClick={() => confirmThen("closed")}
-              >
-                {armed === "closed" ? `「${poll.title}」を締め切る` : "締切"}
-              </button>
-            ) : (
-              <button
-                type="button"
-                className="secondary full"
-                disabled={pending}
-                onClick={() => state("open")}
-              >
-                受付再開
-              </button>
-            )}
-            <p className="visually-hidden" role="status">
-              {armed ? "4秒以内にもう一度押すと実行します。" : ""}
-            </p>
-            <p className="admin-feedback notice" role="status">
-              {adminMessage}
-            </p>
-            <Notice error={adminError} />
-          </aside>
-        )}
-      </div>
+          ) : (
+            <button
+              type="button"
+              className="secondary full"
+              disabled={pending}
+              onClick={() => state("open")}
+            >
+              受付再開
+            </button>
+          )}
+          <p className="visually-hidden" role="status">
+            {armed ? "4秒以内にもう一度押すと実行します。" : ""}
+          </p>
+          <p className="admin-feedback notice" role="status">
+            {adminMessage}
+          </p>
+          <Notice error={adminError} />
+          {admin && (
+            <details className="admin-share">
+              <summary>管理リンク（主催者専用）</summary>
+              <Copy value={`${share}#admin=${admin}`} label="管理URL" />
+            </details>
+          )}
+        </aside>
+      )}
     </main>
   );
 }
