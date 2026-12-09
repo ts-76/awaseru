@@ -15,6 +15,7 @@ import {
   readKey,
   Visibility,
 } from "../_ui";
+import { answerContext, applyAnswerFill, fillInputSchema, registerWebMcpTools } from "../_webmcp";
 export default function PollPage({ id }: Props) {
   const [poll, setPoll] = useState<PublicPoll | null>(null),
     [error, setError] = useState(""),
@@ -116,6 +117,70 @@ export default function PollPage({ id }: Props) {
       setCalendarPending(false);
     }
   }
+  const [assistNotice, setAssistNotice] = useState("");
+  // Agent tools are registered once per poll and read the latest page state from here.
+  const live = useRef({ poll, editing, name, comment, answers });
+  live.current = { poll, editing, name, comment, answers };
+  const loaded = poll?.id === id;
+  useEffect(() => {
+    if (!loaded) return;
+    const controller = new AbortController();
+    registerWebMcpTools(
+      [
+        {
+          name: "get_poll_for_answer",
+          title: "日程調整の候補を確認",
+          description:
+            "この日程調整の題名・説明・受付状態・候補日時（日本時間）・候補ごとの○△×の人数と、回答フォームの入力中の内容を返します。fill_answer_form の candidate にはここで返す番号を使います。",
+          inputSchema: { type: "object", properties: {}, additionalProperties: false },
+          annotations: { readOnlyHint: true, untrustedContentHint: true },
+          async execute() {
+            const { poll, editing, name, comment, answers } = live.current;
+            if (!poll) throw new Error("日程調整を読み込んでいます。");
+            return answerContext(
+              poll,
+              { mode: editing ? "edit" : "new", name, comment, answers },
+              dateLabel,
+            );
+          },
+        },
+        {
+          name: "fill_answer_form",
+          title: "回答フォームに入力",
+          description:
+            "回答フォームに名前・コメント・候補ごとの○△×（yes/maybe/no）を入力します。送信はしません。入力後は回答者が画面で内容を確認し、「回答を送信する」を押して保存します。",
+          inputSchema: fillInputSchema,
+          async execute(input) {
+            const { poll, editing, name, comment, answers } = live.current;
+            if (!poll) throw new Error("日程調整を読み込んでいます。");
+            const result = applyAnswerFill(poll, { name, comment, answers }, input);
+            live.current = { ...live.current, ...result.form };
+            setName(result.form.name);
+            setComment(result.form.comment);
+            setAnswers(result.form.answers);
+            setSuccess("");
+            setAssistNotice(
+              "AIアシスタントが回答を入力しました。内容を確認してから送信してください。",
+            );
+            document
+              .getElementById("answer-heading")
+              ?.scrollIntoView({ behavior: scrollBehavior() });
+            return {
+              filled: true,
+              submitted: false,
+              mode: editing ? "edit" : "new",
+              unansweredCandidates: result.unansweredCandidates,
+              nextStep: result.unansweredCandidates.length
+                ? "未選択の候補があります。すべての候補に回答してから、回答者が画面で送信します。"
+                : `回答者が画面で内容を確認し、「${editing ? "回答を更新する" : "回答を送信する"}」を押して保存します。`,
+            };
+          },
+        },
+      ],
+      controller.signal,
+    );
+    return () => controller.abort();
+  }, [id, loaded]);
   const request = useRef<{ editKey: string; idempotencyKey: string } | null>(null);
   const snapshot = useRef<unknown>(null);
   const successRef = useRef<HTMLParagraphElement>(null);
@@ -164,6 +229,7 @@ export default function PollPage({ id }: Props) {
     if (!poll) return;
     setError("");
     setSuccess("");
+    setAssistNotice("");
     if (answers.some((v) => !v)) {
       setError("すべての候補で、○・△・×を選んでください。");
       return;
@@ -409,6 +475,7 @@ export default function PollPage({ id }: Props) {
                             setComment(r.comment);
                             setAnswers(r.answers);
                             setSuccess("");
+                            setAssistNotice("");
                             document
                               .getElementById("answer-heading")
                               ?.scrollIntoView({ behavior: scrollBehavior() });
@@ -466,7 +533,11 @@ export default function PollPage({ id }: Props) {
                     </button>
                   </div>
                 )}
-
+              {assistNotice && (
+                <p className="notice" role="status">
+                  {assistNotice}
+                </p>
+              )}
               <label className="field">
                 お名前
                 <input
