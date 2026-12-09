@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { Fragment, useState } from "react";
 import { AnswerMark, answerNames, dateLabel } from "./_ui";
 import { dayLabel } from "./_candidate-picker";
 
@@ -143,16 +143,18 @@ export function AnswerPicker({
       {shown === "calendar" ? (
         <>
           <div className="answer-calendar">
-            <div className="calendar-week" aria-hidden="true">
-              {["日", "月", "火", "水", "木", "金", "土"].map((d) => (
-                <span key={d}>{d}</span>
-              ))}
-            </div>
             {answerCalendar(slots).map((row, r) =>
               row.kind === "month" ? (
-                <h3 className="answer-month" key={`m-${row.month}`}>
-                  {Number(row.month.slice(0, 4))}年{Number(row.month.slice(5))}月
-                </h3>
+                <Fragment key={`m-${row.month}`}>
+                  <h3 className="answer-month">
+                    {Number(row.month.slice(0, 4))}年{Number(row.month.slice(5))}月
+                  </h3>
+                  <div className="answer-weekdays" aria-hidden="true">
+                    {["日", "月", "火", "水", "木", "金", "土"].map((d) => (
+                      <span key={d}>{d}</span>
+                    ))}
+                  </div>
+                </Fragment>
               ) : row.kind === "gap" ? (
                 <p className="answer-gap" key={`g-${r}`}>
                   {row.weeks}週間 候補なし
@@ -200,7 +202,7 @@ export function AnswerPicker({
                       </div>
                     ) : (
                       <span className="answer-day empty" key={date} aria-hidden="true">
-                        {Number(date.slice(8))}
+                        <span className="answer-date">{Number(date.slice(8))}</span>
                       </span>
                     ),
                   )}

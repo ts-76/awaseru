@@ -1836,8 +1836,14 @@ button.primary:disabled {
   font-size: 14px;
   letter-spacing: 0;
 }
-.answer-calendar .calendar-week + .answer-month {
+.answer-month:first-child {
   margin-top: 2px;
+}
+.answer-weekdays {
+  padding-block: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
 }
 .answer-gap {
   margin: 2px 0 6px;
@@ -1846,10 +1852,13 @@ button.primary:disabled {
   letter-spacing: 0.02em;
   color: var(--text-muted);
 }
+.answer-weekdays,
 .answer-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
+}
+.answer-week {
   margin-bottom: 4px;
 }
 .answer-day {
@@ -1862,20 +1871,21 @@ button.primary:disabled {
   background: var(--surface);
 }
 .answer-day.empty {
-  padding: 6px 10px;
   background: transparent;
+}
+.answer-day.empty .answer-date {
   color: var(--text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  font-weight: normal;
 }
 .answer-date {
+  display: grid;
+  place-items: center;
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px 0;
   border: 0;
   border-radius: var(--radius-badge);
   background: transparent;
   color: var(--text);
-  text-align: left;
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1955,7 +1965,7 @@ button.primary:disabled {
     margin: 8px -18px 0;
     padding: 8px 10px;
   }
-  .answer-calendar .calendar-week,
+  .answer-weekdays,
   .answer-week {
     min-width: 304px;
   }
@@ -1980,14 +1990,12 @@ button.primary:disabled {
   }
 }
 @container (max-width: 559px) {
+  .answer-weekdays,
   .answer-week {
     gap: 2px;
   }
   .answer-day {
     padding: 2px;
-  }
-  .answer-day.empty {
-    padding: 6px 4px;
   }
   .answer-chip {
     flex-direction: column;
@@ -2063,7 +2071,7 @@ button.primary:disabled {
   }
 }
 @media (hover: hover) and (pointer: fine) {
-  .answer-date:hover {
+  button.answer-date:hover {
     background: var(--main-tint);
     color: var(--main);
   }
