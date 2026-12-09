@@ -1901,6 +1901,12 @@ button.primary:disabled {
   flex: none;
   stroke-width: 2.4;
 }
+.answer-chip-time {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  text-align: center;
+}
 .answer-chip-empty {
   font-size: 12px;
 }
@@ -1928,6 +1934,15 @@ button.primary:disabled {
   transform: scale(0.94);
 }
 /* The end time joins the chip only when a day cell is wide enough to keep it on one line. */
+/* Small phones: the calendar uses part of the card padding so a time like 19:00 fits a day. */
+@media (max-width: 420px) {
+  .answer-calendar {
+    margin-inline: -10px;
+  }
+  .answer-month {
+    padding-inline: 10px;
+  }
+}
 /* The smallest phones keep the three answers; the label stays as the group's accessible name. */
 @media (max-width: 400px) {
   #answer-brush-label {
