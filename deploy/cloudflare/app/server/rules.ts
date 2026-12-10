@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { MAX_SLOTS } from "./limits";
 import { OPTION_VALUE_PATTERN } from "../shared/form/schema";
+import { SLOT_ID_PATTERN } from "../shared/form/limits";
 export class AppError extends Error {
   constructor(
     public status: number,
@@ -13,7 +14,8 @@ export class AppError extends Error {
 export const keySchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/, "32バイトの秘密キーが必要です。");
 export const requestKey = z.string().uuid();
 export const revisionSchema = z.number().int().min(0);
-const slot = z
+/** A slot date-time in JST, e.g. `2026-11-01T12:00:00+09:00` (a real calendar date). */
+export const slot = z
   .string()
   .regex(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:00\+09:00$/)
   .refine((v) => {
@@ -54,6 +56,29 @@ export const createSchema = z
     )
       ctx.addIssue({ code: "custom", message: "終了日時は同じ日の開始日時より後にしてください。" });
   });
+/**
+ * Slot edit (R22): the whole new slot list. `id` marks a kept slot (its start
+ * and end must equal the stored ones); a slot without `id` is new. The service
+ * checks the IDs, ranges and duplicates against the stored poll.
+ */
+export const slotsUpdateSchema = z
+  .object({
+    slots: z
+      .array(
+        z
+          .object({
+            id: z.string().regex(SLOT_ID_PATTERN, "候補IDを確認してください。").optional(),
+            start: slot,
+            end: slot.optional(),
+          })
+          .strict(),
+      )
+      .min(1, "候補を1件以上指定してください。")
+      .max(MAX_SLOTS, `候補は${MAX_SLOTS}件までです。`),
+    revision: revisionSchema,
+  })
+  .strict();
+export type SlotInput = z.infer<typeof slotsUpdateSchema>["slots"][number];
 export const ownerStateSchema = z
   .object({ status: z.enum(["open", "closed"]), revision: revisionSchema })
   .strict();

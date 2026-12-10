@@ -3,12 +3,17 @@ import { DatabaseSync } from "node:sqlite";
 import { SchedulingService } from "../server/service";
 import { createSchema, hash, keySchema, responseSchema } from "../server/rules";
 import { MAX_SLOTS } from "../server/limits";
-import { FORM_TEMPLATES, STANDARD_FORM } from "../shared/form";
+import { FORM_TEMPLATES, STANDARD_FORM, summarize } from "../shared/form";
 import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 let service: SchedulingService;
 let database: DatabaseSync;
+let adapter: D1Database;
+/** Called after each single-statement read (not batched reads), to inject concurrent writes. */
+let afterRead: ((sql: string) => void) | undefined;
+/** SQL of every batch, in order. */
+let batches: string[][] = [];
 const secret = () => Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
 const create = (adminKey = secret()) => ({
   title: "集まり",
@@ -43,29 +48,54 @@ beforeEach(() => {
     .filter((f) => f.endsWith(".sql"))
     .sort())
     database.exec(readFileSync(`db/migrations/${file}`, "utf8"));
-  const adapter = {
+  afterRead = undefined;
+  batches = [];
+  const db = {
     prepare(sql: string) {
       let params: unknown[] = [];
       const statement = {
+        sql,
         bind(...v: unknown[]) {
           params = v;
           return statement;
         },
         async first() {
-          return database.prepare(sql).get(...(params as [])) || null;
+          const row = database.prepare(sql).get(...(params as [])) || null;
+          afterRead?.(sql);
+          return row;
         },
         async all() {
-          return { results: database.prepare(sql).all(...(params as [])) };
+          const results = database.prepare(sql).all(...(params as []));
+          afterRead?.(sql);
+          return { results };
         },
         async run() {
           const r = database.prepare(sql).run(...(params as []));
           return { meta: { changes: Number(r.changes) } };
         },
+        /** Synchronous read used by `batch`. */
+        rows() {
+          return database.prepare(sql).all(...(params as []));
+        },
       };
       return statement;
     },
+    // D1 runs a batch as one transaction; reads in it share one snapshot.
+    async batch(statements: { sql: string; rows(): unknown[] }[]) {
+      batches.push(statements.map((s) => s.sql));
+      database.exec("BEGIN");
+      try {
+        const results = statements.map((s) => ({ results: s.rows() }));
+        database.exec("COMMIT");
+        return results;
+      } catch (e) {
+        database.exec("ROLLBACK");
+        throw e;
+      }
+    },
   };
-  service = new SchedulingService(adapter as unknown as D1Database, "fixture-owner");
+  adapter = db as unknown as D1Database;
+  service = new SchedulingService(adapter, "fixture-owner");
 });
 describe("入力と秘密", () => {
   it("日付の繰り上がり・重複・30件超・短い秘密を拒否", () => {
@@ -726,5 +756,414 @@ describe("回答フォームの保存と取得（U6）", () => {
       values: { preference: { s0: "5", s1: "1" } },
     });
     await expect(service.submit(p.id, response())).rejects.toMatchObject({ status: 422 });
+  });
+});
+
+describe("候補の追加・削除（U7）", () => {
+  const D1 = "2026-11-01T12:00:00+09:00",
+    D2 = "2026-11-02T12:00:00+09:00",
+    D3 = "2026-11-03T12:00:00+09:00";
+  const NEW_ID = /^k[A-Za-z0-9_-]{10}$/;
+  const legacyRow = (pollId: string, answers: string[]) =>
+    database
+      .prepare(
+        "INSERT INTO responses (id,poll_id,name,comment,answers,edit_hash,revision,request_key,payload_hash) VALUES (?,?,?,?,?,?,0,?,?)",
+      )
+      .run(
+        crypto.randomUUID(),
+        pollId,
+        "旧形式",
+        "",
+        JSON.stringify(answers),
+        "x",
+        crypto.randomUUID(),
+        "x",
+      );
+  it("旧sNのIDを残し、新しい候補は未回答、削除した候補は表示・集計から外し、保存済みの回答は書き換えない", async () => {
+    const b = create(),
+      p = await service.create(b);
+    legacyRow(p.id, ["no", "yes"]);
+    const r = response();
+    const v = await service.submit(p.id, { ...r, answers: ["yes", "maybe"] });
+    const storedAnswers = () =>
+      database
+        .prepare("SELECT answers FROM responses ORDER BY rowid")
+        .all()
+        .map((row) => row.answers);
+    const before = storedAnswers();
+    const edited = await service.slots(
+      p.id,
+      { slots: [{ id: "s1", start: D2 }, { start: D3 }], revision: 0 },
+      b.adminKey,
+    );
+    expect(edited.slots).toEqual([D2, D3]);
+    expect(edited.slotIds[0]).toBe("s1");
+    expect(edited.slotIds[1]).toMatch(NEW_ID);
+    expect(edited.revision).toBe(1);
+    expect(edited.slotEnds).toBeUndefined();
+    const row = database.prepare("SELECT * FROM polls WHERE id=?").get(p.id)!;
+    expect(JSON.parse(row.slot_ids as string)).toEqual(edited.slotIds);
+    expect(row.slot_ends).toBe(null);
+    expect(storedAnswers()).toEqual(before);
+    const shared = await service.get(p.id);
+    expect(shared.responses.map((x) => x.answers)).toEqual([
+      ["yes", ""],
+      ["maybe", ""],
+    ]);
+    expect(shared.responses[1]!.values).toEqual({ availability: { s1: "maybe" } });
+    const summary = summarize(
+      shared.form,
+      shared.slotIds,
+      shared.responses.map((x) => x.values),
+    );
+    expect(summary.primary.map((s) => [s.answered, s.unanswered])).toEqual([
+      [2, 0],
+      [0, 2],
+    ]);
+    expect(summary.primary[1]!.counts.every((c) => c.count === 0)).toBe(true);
+    // Answers for the old slots are stale; an edit must answer the new slot too.
+    await expect(service.submit(p.id, response())).rejects.toMatchObject({
+      status: 409,
+      code: "state_changed",
+    });
+    await expect(
+      service.update(p.id, v.responseId, { ...body(r), answers: ["yes", "no"] }, r.editKey),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(
+      service.update(
+        p.id,
+        v.responseId,
+        {
+          name: r.name,
+          comment: "",
+          values: { availability: { s1: "yes" } },
+          pollRevision: 1,
+          revision: 0,
+        },
+        r.editKey,
+      ),
+    ).rejects.toMatchObject({ status: 422 });
+    const updated = await service.update(
+      p.id,
+      v.responseId,
+      { ...body(r), answers: ["no", "yes"], pollRevision: 1 },
+      r.editKey,
+    );
+    expect(updated.ownResponse.answers).toEqual(["no", "yes"]);
+    const second = await service.slots(
+      p.id,
+      {
+        slots: [{ start: D1 }, { id: edited.slotIds[1], start: D3 }],
+        revision: 1,
+      },
+      b.adminKey,
+    );
+    expect(second.slotIds[1]).toBe(edited.slotIds[1]);
+    expect(second.slotIds[0]).toMatch(NEW_ID);
+    expect(second.slotIds[0]).not.toBe("s0");
+    expect(second.responses.map((x) => x.answers)).toEqual([
+      ["", ""],
+      ["", "yes"],
+    ]);
+  });
+  it("削除した候補に依存する条件の項目は表示から外れ、主催者のみの値は主催者表示だけに残る", async () => {
+    const attendance = FORM_TEMPLATES.find((t) => t.id === "attendance")!.form;
+    const b = { ...create(), form: attendance },
+      p = await service.create(b);
+    await service.submit(p.id, {
+      name: "参加者",
+      comment: "",
+      values: { availability: { s0: "yes", s1: "no" }, guests: 2, dietary: "SECRET" },
+      pollRevision: 0,
+      editKey: secret(),
+      idempotencyKey: crypto.randomUUID(),
+    });
+    const kept = await service.slots(
+      p.id,
+      { slots: [{ id: "s0", start: D1 }, { start: D3 }], revision: 0 },
+      b.adminKey,
+    );
+    expect(kept.responses[0]!.values).toEqual({
+      availability: { s0: "yes" },
+      guests: 2,
+      dietary: "SECRET",
+    });
+    expect(JSON.stringify(await service.get(p.id))).not.toContain("SECRET");
+    const dropped = await service.ownerSlots(p.id, {
+      slots: [{ id: kept.slotIds[1], start: D3 }],
+      revision: 1,
+    });
+    expect(dropped.responses[0]!.values).toEqual({ availability: {} });
+    expect(dropped.responses[0]!.answers).toEqual([""]);
+  });
+  it("開始終了の日程は終了も保持し、形式・重複・ID・日時の不正は422で保存値を変えない", async () => {
+    const b = {
+        ...create(),
+        slots: [D1, D2],
+        slotEnds: ["2026-11-01T13:00:00+09:00", "2026-11-02T14:00:00+09:00"],
+      },
+      p = await service.create(b),
+      plain = create(),
+      q = await service.create(plain);
+    const before = snapshot();
+    const E1 = "2026-11-01T13:00:00+09:00";
+    for (const [id, slots, key] of [
+      [p.id, [{ id: "s0", start: D1 }], b.adminKey],
+      [p.id, [{ start: D3 }], b.adminKey],
+      [q.id, [{ id: "s0", start: D1, end: E1 }], plain.adminKey],
+      [
+        q.id,
+        [
+          { id: "s0", start: D1 },
+          { start: D3, end: "2026-11-03T13:00:00+09:00" },
+        ],
+        plain.adminKey,
+      ],
+      [p.id, [{ start: D3, end: D3 }], b.adminKey],
+      [p.id, [{ start: D3, end: "2026-11-04T13:00:00+09:00" }], b.adminKey],
+      [p.id, [{ start: D3, end: "2026-11-03T11:00:00+09:00" }], b.adminKey],
+      [q.id, [{ id: "s0", start: D1 }, { start: D1 }], plain.adminKey],
+      [q.id, [{ start: D3 }, { start: D3 }], plain.adminKey],
+      [
+        q.id,
+        [
+          { id: "s0", start: D1 },
+          { id: "s0", start: D2 },
+        ],
+        plain.adminKey,
+      ],
+      [q.id, [{ id: "s9", start: D3 }], plain.adminKey],
+      [q.id, [{ id: "kAAAAAAAAAA", start: D3 }], plain.adminKey],
+      [q.id, [{ id: "s0", start: D3 }], plain.adminKey],
+      [p.id, [{ id: "s0", start: D1, end: "2026-11-01T15:00:00+09:00" }], b.adminKey],
+      [q.id, [{ start: D1 }], plain.adminKey],
+      [p.id, [{ start: D1, end: E1 }], b.adminKey],
+      [q.id, [], plain.adminKey],
+      [
+        q.id,
+        Array.from({ length: 31 }, (_, h) => ({
+          start: `2026-12-${String(1 + (h % 28)).padStart(2, "0")}T${String(10 + Math.floor(h / 28)).padStart(2, "0")}:00:00+09:00`,
+        })),
+        plain.adminKey,
+      ],
+      [q.id, [{ start: "2026-02-30T12:00:00+09:00" }], plain.adminKey],
+      [q.id, [{ id: "../x", start: D3 }], plain.adminKey],
+    ] as const)
+      await expect(service.slots(id, { slots, revision: 0 }, key)).rejects.toMatchObject({
+        status: 422,
+      });
+    await expect(
+      service.slots(q.id, { slots: [{ start: D3 }], revision: 0, extra: 1 }, plain.adminKey),
+    ).rejects.toMatchObject({ status: 422 });
+    expect(snapshot()).toBe(before);
+    const ranged = await service.slots(
+      p.id,
+      {
+        slots: [
+          { id: "s1", start: D2, end: "2026-11-02T14:00:00+09:00" },
+          { start: D1, end: "2026-11-01T15:00:00+09:00" },
+        ],
+        revision: 0,
+      },
+      b.adminKey,
+    );
+    expect(ranged.slots).toEqual([D2, D1]);
+    expect(ranged.slotEnds).toEqual(["2026-11-02T14:00:00+09:00", "2026-11-01T15:00:00+09:00"]);
+    expect(ranged.slotIds[0]).toBe("s1");
+    expect(ranged.slotIds[1]).toMatch(NEW_ID);
+    const thirty = Array.from({ length: 30 }, (_, h) => ({
+      start: `2026-12-${String(1 + (h % 10)).padStart(2, "0")}T${String(10 + Math.floor(h / 10)).padStart(2, "0")}:00:00+09:00`,
+    }));
+    expect(
+      (await service.slots(q.id, { slots: thirty, revision: 0 }, plain.adminKey)).slots,
+    ).toHaveLength(30);
+  });
+  it("認可・revision・状態：誤キー・別所有者は403、古いrevisionとfinalizedは409、削除済みは404、closedは変更可", async () => {
+    const b = create(),
+      p = await service.create(b);
+    const edit = { slots: [{ id: "s0", start: D1 }], revision: 0 };
+    const before = snapshot();
+    for (const key of ["", secret()])
+      await expect(service.slots(p.id, edit, key)).rejects.toMatchObject({ status: 403 });
+    const other = new SchedulingService(adapter, "other-owner");
+    await expect(other.ownerSlots(p.id, edit)).rejects.toMatchObject({ status: 403 });
+    await expect(other.mcpSlots(p.id, edit)).rejects.toMatchObject({ status: 403 });
+    await expect(other.mcpSlots(p.id, edit, secret())).rejects.toMatchObject({ status: 403 });
+    await expect(new SchedulingService(adapter).ownerSlots(p.id, edit)).rejects.toMatchObject({
+      status: 401,
+    });
+    // Authorization is checked before the revision, so a stale revision leaks nothing.
+    await expect(service.slots(p.id, { ...edit, revision: 5 }, secret())).rejects.toMatchObject({
+      status: 403,
+    });
+    for (const revision of [1, 7])
+      await expect(service.slots(p.id, { ...edit, revision }, b.adminKey)).rejects.toMatchObject({
+        status: 409,
+        code: "state_changed",
+      });
+    expect(snapshot()).toBe(before);
+    // Unchanged slots: no write and no revision change.
+    expect(
+      (
+        await service.slots(
+          p.id,
+          {
+            slots: [
+              { id: "s0", start: D1 },
+              { id: "s1", start: D2 },
+            ],
+            revision: 0,
+          },
+          b.adminKey,
+        )
+      ).revision,
+    ).toBe(0);
+    expect(snapshot()).toBe(before);
+    const viaMcp = await other.mcpSlots(p.id, edit, b.adminKey);
+    expect(viaMcp).toMatchObject({ slotIds: ["s0"], revision: 1 });
+    await service.state(p.id, { status: "closed", revision: 1 }, b.adminKey);
+    const closed = await service.mcpSlots(p.id, {
+      slots: [{ id: "s0", start: D1 }, { start: D2 }],
+      revision: 2,
+    });
+    expect(closed).toMatchObject({ status: "closed", revision: 3 });
+    expect(closed.slotIds[1]).toMatch(NEW_ID);
+    await service.state(p.id, { status: "finalized", selectedSlot: D1, revision: 3 }, b.adminKey);
+    const finalized = snapshot();
+    await expect(
+      service.slots(p.id, { slots: [{ id: "s0", start: D1 }], revision: 4 }, b.adminKey),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(snapshot()).toBe(finalized);
+    await service.state(p.id, { status: "open", revision: 4 }, b.adminKey);
+    await service.delete(p.id, { revision: 5 });
+    await expect(
+      service.slots(p.id, { slots: [{ id: "s0", start: D1 }], revision: 6 }, b.adminKey),
+    ).rejects.toMatchObject({ status: 404 });
+  });
+  it("同じrevisionの同時編集・回答・締切は一方だけが成功し、確認後の競合もSQLで拒否する", async () => {
+    const b = create(),
+      p = await service.create(b);
+    const first = { slots: [{ id: "s0", start: D1 }, { start: D3 }], revision: 0 };
+    const results = await Promise.allSettled([
+      service.slots(p.id, first, b.adminKey),
+      service.ownerSlots(p.id, { slots: [{ id: "s1", start: D2 }], revision: 0 }),
+    ]);
+    expect(results.filter((x) => x.status === "fulfilled")).toHaveLength(1);
+    expect(results.find((x) => x.status === "rejected")).toMatchObject({
+      reason: { status: 409 },
+    });
+    expect((await service.get(p.id)).revision).toBe(1);
+    // A close lands between the pre-check and the UPDATE.
+    afterRead = (sql) => {
+      if (!sql.startsWith("SELECT * FROM polls")) return;
+      afterRead = undefined;
+      database.prepare("UPDATE polls SET status='closed',revision=revision+1 WHERE id=?").run(p.id);
+    };
+    const current = await service.get(p.id);
+    const before = JSON.stringify(current.slots);
+    await expect(
+      service.slots(
+        p.id,
+        {
+          slots: [{ id: current.slotIds[0], start: current.slots[0]! }, { start: D1 }],
+          revision: 1,
+        },
+        b.adminKey,
+      ),
+    ).rejects.toMatchObject({ status: 409 });
+    const after = await service.get(p.id);
+    expect(after).toMatchObject({ status: "closed", revision: 2 });
+    expect(JSON.stringify(after.slots)).toBe(before);
+    // A slot change lands between a submit's pre-check and its INSERT.
+    const reopened = await service.state(p.id, { status: "open", revision: 2 }, b.adminKey);
+    afterRead = (sql) => {
+      if (!sql.startsWith("SELECT * FROM polls")) return;
+      afterRead = undefined;
+      database
+        .prepare("UPDATE polls SET slots=?,slot_ids=?,revision=revision+1 WHERE id=?")
+        .run(JSON.stringify([D2]), JSON.stringify(["kRaceRaceRa"]), p.id);
+    };
+    await expect(
+      service.submit(p.id, {
+        ...response(),
+        answers: reopened.slotIds.map(() => "yes"),
+        pollRevision: 3,
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(database.prepare("SELECT COUNT(*) AS n FROM responses").get()!.n).toBe(0);
+  });
+  it("日程と回答の行は1回のbatchで読み、取得の間に書かれた回答を古い候補IDと組み合わせない", async () => {
+    const b = create(),
+      p = await service.create(b),
+      r = response(),
+      v = await service.submit(p.id, r);
+    // A concurrent slot change and a response for the new slot, written right after any single read.
+    const injected = () => {
+      afterRead = (sql) => {
+        if (!sql.startsWith("SELECT * FROM polls")) return;
+        afterRead = undefined;
+        database
+          .prepare("UPDATE polls SET slots=?,slot_ids=?,revision=revision+1 WHERE id=?")
+          .run(JSON.stringify([D3]), JSON.stringify(["kNewNewNewN"]), p.id);
+        database
+          .prepare(
+            "INSERT INTO responses (id,poll_id,name,comment,answers,edit_hash,revision,request_key,payload_hash) VALUES (?,?,?,?,?,?,0,?,?)",
+          )
+          .run(
+            crypto.randomUUID(),
+            p.id,
+            "後から",
+            "",
+            JSON.stringify({ v: 2, values: { availability: { kNewNewNewN: "yes" } } }),
+            "x",
+            crypto.randomUUID(),
+            "x",
+          );
+      };
+    };
+    const consistent = (poll: {
+      slotIds: string[];
+      responses: { name: string; answers: string[] }[];
+    }) => {
+      const late = poll.responses.find((x) => x.name === "後から");
+      if (poll.slotIds.includes("kNewNewNewN")) expect(late?.answers).toEqual(["yes"]);
+      else expect(late).toBeUndefined();
+    };
+    const reads = [
+      () => service.get(p.id),
+      () => service.organizerView(p.id, b.adminKey),
+      () => service.ownerView(p.id),
+      async () => (await service.mcpView(p.id)).poll,
+      async () => (await service.mcpView(p.id, b.adminKey)).poll,
+      async () => (await service.readOwn(p.id, v.responseId, r.editKey)).poll,
+    ];
+    for (const read of reads) {
+      injected();
+      batches = [];
+      const poll = await read();
+      consistent(poll);
+      // No single read ran, so nothing could interleave; the reads were one batch.
+      expect(afterRead).toBeDefined();
+      afterRead = undefined;
+      expect(batches).toHaveLength(1);
+      expect(batches[0]![0]).toMatch(/^SELECT \* FROM polls/);
+      expect(batches[0]![1]).toMatch(/FROM responses WHERE poll_id/);
+    }
+    // submit/edit results are read in one batch after the write.
+    batches = [];
+    const saved = await service.submit(p.id, {
+      ...response(),
+      pollRevision: (await service.get(p.id)).revision,
+    });
+    expect(batches.at(-1)![1]).toMatch(/FROM responses WHERE poll_id/);
+    consistent(saved.poll);
+    // An unauthorized read fails on the same snapshot without projecting values.
+    await expect(service.organizerView(p.id, secret())).rejects.toMatchObject({ status: 403 });
+    await expect(service.readOwn(p.id, v.responseId, secret())).rejects.toMatchObject({
+      status: 403,
+    });
+    await expect(service.readOwn(p.id, crypto.randomUUID(), r.editKey)).rejects.toMatchObject({
+      status: 404,
+    });
   });
 });
