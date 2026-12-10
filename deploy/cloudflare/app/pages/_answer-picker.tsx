@@ -86,7 +86,10 @@ export function AnswerPicker({
   answers,
   onChange,
   showMissing,
+  choices = CHOICES,
 }: {
+  /** The ○△× marks the definition offers, in its order (○× polls drop △). */
+  choices?: readonly (typeof CHOICES)[number][];
   slots: string[];
   slotEnds?: string[];
   answers: string[];
@@ -96,7 +99,7 @@ export function AnswerPicker({
 }) {
   const calendarFits = distinctDates(slots) > 1;
   const [view, setView] = useState<"calendar" | "list">("calendar");
-  const [brush, setBrush] = useState<Answer>("yes");
+  const [brush, setBrush] = useState<Answer>(choices[0] ?? "yes");
   const shown = calendarFits ? view : "list";
   const answered = answers.filter(Boolean).length;
   const missing = (i: number) => showMissing && !answers[i];
@@ -109,7 +112,7 @@ export function AnswerPicker({
         {shown === "calendar" && (
           <div className="answer-brush" role="radiogroup" aria-labelledby="answer-brush-label">
             <span id="answer-brush-label">付ける回答</span>
-            {CHOICES.map((v) => (
+            {choices.map((v) => (
               <label key={v} className={brush === v ? "chosen" : ""}>
                 <input
                   type="radio"
@@ -213,10 +216,14 @@ export function AnswerPicker({
         </>
       ) : (
         <div className="answer-list">
-          <div className="answer-columns" aria-hidden="true">
-            <span>参加</span>
-            <span>調整</span>
-            <span>不可</span>
+          <div
+            className="answer-columns"
+            aria-hidden="true"
+            style={{ gridTemplateColumns: `repeat(${choices.length}, 48px)` }}
+          >
+            {choices.map((v) => (
+              <span key={v}>{SHORT[v]}</span>
+            ))}
           </div>
           {slots.map((s, i) => {
             const day = slotDate(s);
@@ -232,7 +239,7 @@ export function AnswerPicker({
                     {missing(i) && <span className="missing-label">未回答</span>}
                   </span>
                   <div className="choices" role="group" aria-label={label}>
-                    {CHOICES.map((v) => (
+                    {choices.map((v) => (
                       <button
                         type="button"
                         key={v}
@@ -257,7 +264,7 @@ export function AnswerPicker({
         <span role="status">
           回答済み <strong>{answered}</strong> / {slots.length}
         </span>
-        {answered < slots.length && (
+        {answered < slots.length && choices.includes("no") && (
           <button type="button" className="text-button" onClick={() => onChange(fillUnanswered)}>
             未回答をすべて×にする
           </button>

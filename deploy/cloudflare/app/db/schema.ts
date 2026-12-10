@@ -8,6 +8,10 @@ export const polls = sqliteTable(
     description: text("description").notNull(),
     slots: text("slots").notNull(),
     slotEnds: text("slot_ends"),
+    /** Answer form definition JSON; NULL means the standard ○△× form. */
+    form: text("form"),
+    /** Slot IDs aligned with `slots`; NULL means the creation positions `s0…s{n-1}`. */
+    slotIds: text("slot_ids"),
     status: text("status").notNull(),
     selectedSlot: text("selected_slot"),
     revision: integer("revision").notNull(),

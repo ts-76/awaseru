@@ -50,6 +50,8 @@ if (!createAssertion || !mcpAssertion) {
     "/api/create/polls",
     "/api/create/polls/claim",
     "/api/create/polls/" + randomUUID(),
+    "/api/create/polls/" + randomUUID() + "/organizer-view",
+    "/api/create/polls/" + randomUUID() + "/slots",
     "/api/create/session",
     "/%63reate",
     "/api/create",
@@ -95,6 +97,18 @@ if (!createAssertion || !mcpAssertion) {
   ])
     assert.ok(!html.includes(leak), `公開日程画面に管理導線: ${leak}`);
   ok("公開日程画面に管理ナビ・ログイン・MCP導線なし", "C1");
+  const missing = randomUUID();
+  await api(`/api/polls/${missing}/organizer-view`, "POST", {}, key(), 404);
+  await api(`/api/polls/${missing}/responses/${randomUUID()}/read`, "POST", {}, key(), 404);
+  ok("主催者表示・本人取得の新経路は存在しない日程で404（no-store）", "R20");
+  await api(
+    `/api/polls/${missing}/slots`,
+    "PUT",
+    { slots: [{ start: "2026-11-03T12:00:00+09:00" }], revision: 0 },
+    key(),
+    404,
+  );
+  ok("候補編集の管理キー経路は存在しない日程で404（no-store）", "R22");
   console.log(
     "Authenticated create/MCP operations not run: real Access assertions required. No authentication bypass is enabled.",
   );
@@ -242,6 +256,90 @@ const origin = await fetch(base + "/api/create", {
 });
 assert.equal(origin.status, 403);
 ok("異なるOrigin403", "R2");
+const hidden = "smoke-主催者のみの値";
+const fb = {
+  ...b,
+  title: "回答フォーム確認",
+  adminKey: key(),
+  idempotencyKey: randomUUID(),
+  form: {
+    version: 1,
+    fields: {
+      availability: {
+        type: "perSlot.choice",
+        label: "参加できますか",
+        visibility: "public",
+        options: [
+          { value: "yes", label: "○", score: 1 },
+          { value: "no", label: "×", score: 0 },
+        ],
+      },
+      note: { type: "text", label: "主催者への連絡", visibility: "organizer", maxLength: 100 },
+    },
+    ui: {
+      root: "root",
+      elements: {
+        root: { type: "Stack", props: {}, children: ["a", "n"] },
+        a: { type: "SlotChoiceButtons", props: { value: { $bindState: "/availability" } } },
+        n: { type: "TextInput", props: { value: { $bindState: "/note" } } },
+      },
+    },
+  },
+};
+const fp = await api("/api/create", "POST", fb);
+assert.deepEqual(fp.slotIds, ["s0", "s1"]);
+const fr = {
+  name: "フォーム回答者",
+  comment: "",
+  values: { availability: { s0: "yes", s1: "no" }, note: hidden },
+  pollRevision: 0,
+  editKey: key(),
+  idempotencyKey: randomUUID(),
+};
+await api(
+  `/api/polls/${fp.id}/responses`,
+  "POST",
+  { ...fr, answers: ["yes", "no"] },
+  undefined,
+  422,
+);
+const fs = await api(`/api/polls/${fp.id}/responses`, "POST", fr);
+assert.equal(fs.ownResponse.values.note, hidden);
+assert(!JSON.stringify(await api(`/api/polls/${fp.id}`)).includes(hidden));
+await api(`/api/polls/${fp.id}/organizer-view`, "POST", {}, key(), 403);
+const fo = await api(`/api/polls/${fp.id}/organizer-view`, "POST", {}, fb.adminKey);
+assert.equal(fo.responses[0].values.note, hidden);
+assert.equal(
+  (await api(`/api/create/polls/${fp.id}/organizer-view`)).responses[0].values.note,
+  hidden,
+);
+const fown = await api(
+  `/api/polls/${fp.id}/responses/${fs.responseId}/read`,
+  "POST",
+  {},
+  fr.editKey,
+);
+assert.equal(fown.ownResponse.values.note, hidden);
+ok("回答フォームの非公開値は共有APIに出ず、管理キー・所有者・本人だけが取得", "C7 R19 R20");
+const slotEdit = {
+  slots: [{ id: "s1", start: fb.slots[1] }, { start: "2026-11-05T12:00:00+09:00" }],
+  revision: 0,
+};
+await api(`/api/polls/${fp.id}/slots`, "PUT", slotEdit, key(), 403);
+await api(`/api/polls/${fp.id}/slots`, "PUT", { ...slotEdit, revision: 1 }, fb.adminKey, 409);
+const fe = await api(`/api/polls/${fp.id}/slots`, "PUT", slotEdit, fb.adminKey);
+assert.equal(fe.slotIds[0], "s1");
+assert.deepEqual(fe.responses[0].answers, ["no", ""]);
+assert.equal(fe.responses[0].values.note, hidden);
+await api(`/api/create/polls/${fp.id}/slots`, "PUT", slotEdit, undefined, 409);
+await api(
+  `/api/polls/${fp.id}/responses`,
+  "POST",
+  { ...fr, idempotencyKey: randomUUID() },
+  undefined,
+  409,
+);
+ok("候補の削除・追加後は新候補が未回答、古いrevisionの候補編集と回答は409", "C6 R22");
 const unauth = await fetch(base + "/mcp", {
   method: "POST",
   headers: { "Content-Type": "application/json" },

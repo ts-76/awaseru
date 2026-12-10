@@ -1261,6 +1261,9 @@ tbody td.answer .answer-mark {
   gap: 12px;
   margin: 24px 0 16px;
 }
+.calendar-times.start-only {
+  grid-template-columns: minmax(0, 1fr);
+}
 .calendar-times label {
   font-size: 14px;
   font-weight: 600;
@@ -2082,4 +2085,532 @@ button.primary:disabled {
   .answer-chip.no {
     border-color: currentColor;
   }
+}
+
+/* Answer form definitions (R17): sections, single fields and per-slot custom choices. */
+.answer-fields .form-section {
+  margin: 24px 0;
+}
+.answer-fields .form-section > h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.form-section-description,
+.form-text,
+.field-help {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.field .field-help {
+  margin: 6px 0 0;
+}
+.form-field {
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.form-field legend {
+  padding: 0;
+  margin-bottom: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.option-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.option input {
+  min-height: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--main);
+}
+.number-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.number-input input {
+  max-width: 160px;
+  margin-top: 9px;
+}
+.number-input .field-unit {
+  margin: 9px 0 0;
+}
+.choices.text-choices {
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+.choices.text-choices button {
+  width: auto;
+  min-width: 48px;
+  padding: 0 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.custom-choice-row {
+  flex-wrap: wrap;
+}
+.custom-choice-row select {
+  min-width: 140px;
+}
+.scope-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--radius-badge);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+}
+[data-missing] > legend,
+label.field[data-missing] > span:first-child {
+  color: var(--danger);
+}
+td.answer.unanswered {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+td.answer.custom {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.scope-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.field-results {
+  margin-top: 28px;
+}
+.field-results h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.field-summaries {
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+.field-summaries > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.field-summaries dt {
+  font-weight: 600;
+}
+.field-summaries dd {
+  margin: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.field-table td {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.slot-editor {
+  margin-top: 40px;
+  padding: 28px;
+  background: var(--panel);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.slot-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+@media (max-width: 800px) {
+  .slot-editor {
+    margin-top: 28px;
+    padding: 22px 18px;
+  }
+  .slot-editor-actions > button {
+    flex: 1 1 140px;
+  }
+  .number-input input,
+  .option {
+    font-size: 16px;
+  }
+}
+
+/* Create page: answer form builder (R21). Rows divide with hairlines inside the one card. */
+.form-builder {
+  margin: 28px 0;
+  min-width: 0;
+}
+.form-builder > legend {
+  font-size: 16px;
+  font-weight: 700;
+  margin-bottom: 16px;
+}
+.builder-template {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px;
+}
+.builder-template .field {
+  flex: 1 1 260px;
+  margin: 0;
+}
+.builder-template .secondary.danger-confirm {
+  background: var(--danger-surface);
+  color: var(--danger);
+}
+.builder-modes {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 12px 16px;
+  margin: 20px 0 16px;
+}
+.builder-modes .answer-view {
+  margin-left: 0;
+}
+.builder-modes .answer-view button[aria-disabled="true"]:not(.chosen) {
+  color: color-mix(in srgb, var(--text-muted) 60%, transparent);
+}
+.ai-prompt {
+  flex: 1 1 220px;
+}
+.ai-prompt > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--main);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ai-prompt[open] {
+  flex-basis: 100%;
+}
+.ai-prompt .field {
+  margin: 8px 0 12px;
+}
+.json-editor {
+  width: 100%;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 16px;
+  line-height: 1.55;
+  tab-size: 2;
+}
+.notice.json-only {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  background: var(--info-surface);
+  color: var(--info);
+}
+.builder-issues ul {
+  margin: 8px 0 0;
+  padding-left: 20px;
+}
+.builder-issues code {
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.builder-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--hairline);
+}
+.builder-list.nested {
+  margin: 8px 0 0 12px;
+  padding-left: 14px;
+  border-top: 0;
+  border-left: 2px solid var(--hairline);
+}
+.builder-node {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.builder-list.nested > .builder-node:last-child {
+  border-bottom: 0;
+}
+.node-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.node-head > input {
+  flex: 1 1 auto;
+  font-weight: 600;
+}
+.node-kind {
+  flex-shrink: 0;
+  min-width: 64px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+}
+.node-actions {
+  display: inline-flex;
+  flex-shrink: 0;
+  gap: 2px;
+}
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 16px;
+}
+.icon-button.danger {
+  color: var(--danger);
+}
+@media (hover: hover) and (pointer: fine) {
+  .icon-button:not(:disabled):hover {
+    background: var(--main-tint);
+    color: var(--main);
+  }
+  .icon-button.danger:not(:disabled):hover {
+    background: var(--danger-surface);
+    color: var(--danger);
+  }
+}
+.node-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 6px 0 0 72px;
+}
+.node-meta .scope-badge {
+  margin-left: 0;
+}
+.node-id {
+  font-size: 12px;
+  letter-spacing: 0.02em;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.node-issues {
+  margin: 8px 0 0 72px;
+  padding-left: 18px;
+  color: var(--danger);
+  font-size: 13px;
+}
+.node-settings {
+  margin: 4px 0 0 72px;
+}
+.node-settings > summary {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--main);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.node-settings[open] > summary {
+  margin-bottom: 8px;
+}
+.node-settings .field {
+  margin-bottom: 16px;
+}
+.settings-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+.settings-row > .field {
+  flex: 1 1 140px;
+}
+.options-editor,
+.condition-editor {
+  margin: 8px 0 16px;
+}
+.options-editor legend,
+.condition-editor legend {
+  margin-bottom: 8px;
+}
+.options-editor ol {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 8px;
+}
+.options-editor li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.options-editor li > input {
+  flex: 1 1 auto;
+}
+.options-editor .score-input {
+  flex: 0 0 76px;
+  width: 76px;
+}
+.options-editor .node-id {
+  flex: 0 0 auto;
+  max-width: 7em;
+  overflow-wrap: anywhere;
+}
+.builder-add {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 16px;
+}
+.builder-section .builder-add {
+  margin: 4px 0 0 28px;
+}
+.builder-add select {
+  flex: 0 1 180px;
+}
+.builder-add .field-count {
+  margin-left: auto;
+}
+.form-preview {
+  margin-top: 28px;
+  padding: 24px;
+  border-radius: var(--radius-panel);
+  background: var(--surface);
+}
+.form-preview > h2 {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 16px;
+  margin: 0 0 16px;
+}
+.form-preview .scope-badge {
+  background: var(--base);
+  margin-left: 0;
+}
+.form-preview .visibility {
+  background: var(--base);
+}
+.preview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  margin-top: 20px;
+}
+.form-blocked {
+  margin: 0 0 12px;
+  color: var(--danger);
+}
+@media (max-width: 800px) {
+  .node-meta,
+  .node-issues,
+  .node-settings {
+    margin-left: 0;
+  }
+  .node-head {
+    flex-wrap: wrap;
+  }
+  .node-kind {
+    min-width: 0;
+    flex-basis: 100%;
+  }
+  .node-head > input {
+    flex-basis: 0;
+    min-width: 0;
+    font-size: 16px;
+  }
+  .builder-list.nested {
+    margin-left: 0;
+    padding-left: 12px;
+  }
+  .builder-section .builder-add {
+    margin-left: 0;
+  }
+  .form-preview {
+    margin-left: -8px;
+    margin-right: -8px;
+    padding: 20px 14px;
+  }
+  .json-editor {
+    font-size: 14px;
+  }
+  .options-editor li > input:first-child {
+    min-width: 0;
+    font-size: 16px;
+  }
+}
+/* Builder selects match the inputs (WebKit otherwise draws a compact native control). */
+.form-builder select {
+  -webkit-appearance: none;
+  appearance: none;
+  min-height: 46px;
+  padding-right: 38px;
+  background: #fff
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' fill='none' viewBox='0 0 12 12'%3E%3Cpath stroke='%235f5e66' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m3 4.5 3 3 3-3'/%3E%3C/svg%3E")
+    no-repeat right 14px center;
+  text-overflow: ellipsis;
+}
+/* The preview keeps the participant page's own controls. */
+.form-preview select {
+  -webkit-appearance: auto;
+  appearance: auto;
+  padding: 11px 14px;
+  background-image: none;
+}
+
+/* Computed values (R23): read-only results inside the answer form. */
+.computed-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--main-tint);
+}
+.computed-value .computed-label {
+  font-weight: 600;
+}
+.computed-value output strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.computed-value .computed-pending {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.computed-value .computed-error {
+  color: var(--danger);
+  font-size: 14px;
+}
+.computed-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
 }

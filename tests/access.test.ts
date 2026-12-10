@@ -29,6 +29,12 @@ import { POST as respondRoute } from "../routes/api/polls/[id]/responses/index";
 import { PATCH as editRoute } from "../routes/api/polls/[id]/responses/[responseId]";
 import { PATCH as stateRoute } from "../routes/api/polls/[id]/state";
 import { POST as mcpRoute } from "../routes/mcp";
+import { POST as organizerViewRoute } from "../routes/api/polls/[id]/organizer-view";
+import { GET as ownerOrganizerViewRoute } from "../routes/api/create/polls/[id]/organizer-view";
+import { POST as readOwnRoute } from "../routes/api/polls/[id]/responses/[responseId]/read";
+import { PUT as slotsRoute } from "../routes/api/polls/[id]/slots";
+import { PUT as ownerSlotsRoute } from "../routes/api/create/polls/[id]/slots";
+import { CURRY_LUNCH_FORM, FORM_TEMPLATES } from "../shared/form";
 const config = {
   ACCESS_OWNER_EMAIL: "owner@example.com",
   ACCESS_TEAM_DOMAIN: "fixture.cloudflareaccess.com",
@@ -118,8 +124,24 @@ beforeEach(() => {
             meta: { changes: Number(database.prepare(sql).run(...(params as [])).changes) },
           };
         },
+        /** Synchronous read used by `batch`. */
+        rows() {
+          return database.prepare(sql).all(...(params as []));
+        },
       };
       return statement;
+    },
+    // D1 runs a batch as one transaction; reads in it share one snapshot.
+    async batch(statements: { rows(): unknown[] }[]) {
+      database.exec("BEGIN");
+      try {
+        const results = statements.map((s) => ({ results: s.rows() }));
+        database.exec("COMMIT");
+        return results;
+      } catch (e) {
+        database.exec("ROLLBACK");
+        throw e;
+      }
     },
   };
   app = new Hono<CloudEnv>();
@@ -151,6 +173,11 @@ beforeEach(() => {
   app.post("/api/polls/:id/responses", handler(respondRoute));
   app.patch("/api/polls/:id/responses/:responseId", handler(editRoute));
   app.patch("/api/polls/:id/state", handler(stateRoute));
+  app.post("/api/polls/:id/organizer-view", handler(organizerViewRoute));
+  app.get("/api/create/polls/:id/organizer-view", handler(ownerOrganizerViewRoute));
+  app.post("/api/polls/:id/responses/:responseId/read", handler(readOwnRoute));
+  app.put("/api/polls/:id/slots", handler(slotsRoute));
+  app.put("/api/create/polls/:id/slots", handler(ownerSlotsRoute));
   app.all("/mcp", handler(mcpRoute));
 });
 afterEach(() => database.close());
@@ -259,6 +286,10 @@ describe("Cloudflare Access origin boundary with real RSA signed fixtures", () =
       }),
     });
     expect(edited.status).toBe(200);
+    expect(await json(edited)).toMatchObject({
+      id: p.id,
+      responses: [{ id: saved.responseId, comment: "更新", answers: ["maybe"], revision: 1 }],
+    });
     const closed = await request(`/api/polls/${p.id}/state`, undefined, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.adminKey}` },
@@ -369,7 +400,7 @@ describe("Cloudflare Access origin boundary with real RSA signed fixtures", () =
       ).status,
     ).toBe(401);
   });
-  it("isolates browser and MCP audiences, initializes real SDK and lists five tools", async () => {
+  it("isolates browser and MCP audiences, initializes real SDK and lists six tools", async () => {
     expect((await request("/mcp", await signed(), { method: "POST" })).status).toBe(401);
     const token = await signed({ aud: config.ACCESS_MCP_AUD });
     expect((await create(token)).status).toBe(401);
@@ -401,6 +432,7 @@ describe("Cloudflare Access origin boundary with real RSA signed fixtures", () =
       "set_poll_state",
       "submit_response",
       "update_response",
+      "update_slots",
     ]);
     expect(count()).toBe(0);
     const input = { ...body(), slotEnds: ["2026-11-01T14:00:00+09:00"] };
@@ -886,5 +918,458 @@ describe("ログイン所有者の詳細管理", () => {
     expect((await request(path + "/manage", token)).status).toBe(404);
     expect((await change(token, { status: "closed", revision: 2 })).status).toBe(404);
     expect(snapshot()).toBe(deleted);
+  });
+});
+
+describe("主催者のみの項目の経路ごとの認可（U6）", () => {
+  const hidden = "SECRET-経路の非公開値";
+  const attendance = FORM_TEMPLATES.find((t) => t.id === "attendance")!.form;
+  const post = (path: string, data: unknown, key?: string, token?: string) =>
+    request(path, token, {
+      method: "POST",
+      headers: {
+        Origin: "https://scheduler.example",
+        "Content-Type": "application/json",
+        ...(key !== undefined ? { Authorization: `Bearer ${key}` } : {}),
+      },
+      body: JSON.stringify(data),
+    });
+  async function setup() {
+    const token = await signed(),
+      data = { ...body(), slots: ["2026-11-01T12:00:00+09:00"], form: attendance };
+    const created = await create(token, {}, data);
+    expect(created.status).toBe(200);
+    const poll = await json(created);
+    expect(poll.slotIds).toEqual(["s0"]);
+    const editKey = secret(),
+      answer = {
+        name: "回答者",
+        comment: "",
+        values: { availability: { s0: "yes" }, guests: 1, dietary: hidden },
+        pollRevision: 0,
+        editKey,
+        idempotencyKey: crypto.randomUUID(),
+      };
+    const submitted = await post(`/api/polls/${poll.id}/responses`, answer);
+    expect(submitted.status).toBe(200);
+    const saved = await json(submitted);
+    expect(saved.ownResponse.values.dietary).toBe(hidden);
+    expect(JSON.stringify(saved.poll)).not.toContain(hidden);
+    return { token, data, poll, answer, saved };
+  }
+  it("共有GET・SSR・作成応答に出さず、管理キー・所有者・本人の取得だけが返す（no-store）", async () => {
+    const { token, data, poll, answer, saved } = await setup();
+    for (const r of [
+      await request(`/api/polls/${poll.id}`),
+      await request(`/p/${poll.id}`),
+      await create(token, {}, data),
+    ]) {
+      expect(r.status).toBe(200);
+      expect(await r.text()).not.toContain(hidden);
+    }
+    const before = snapshot();
+    const view = `/api/polls/${poll.id}/organizer-view`,
+      owned = `/api/create/polls/${poll.id}/organizer-view`,
+      read = `/api/polls/${poll.id}/responses/${saved.responseId}/read`;
+    for (const r of [
+      await post(view, {}),
+      await post(view, {}, secret()),
+      await post(view, {}, answer.editKey),
+      await post(view, {}, undefined, token),
+      await request(owned, await signed({ sub: "other" })),
+      await post(read, {}),
+      await post(read, {}, secret()),
+      await post(read, {}, data.adminKey),
+    ])
+      expect(r.status).toBe(403);
+    expect((await request(owned)).status).toBe(401);
+    expect(
+      (
+        await request(owned, undefined, {
+          headers: { "Cf-Access-Authenticated-User-Email": "owner@example.com" },
+        })
+      ).status,
+    ).toBe(401);
+    for (const r of [
+      await post(view, {}, data.adminKey),
+      await request(owned, token),
+      await post(read, {}, answer.editKey),
+    ]) {
+      expect(r.status).toBe(200);
+      expect(r.headers.get("Cache-Control")).toBe("no-store");
+      const text = await r.text();
+      expect(text).toContain(hidden);
+      for (const k of [data.adminKey, answer.editKey, "admin_hash", "edit_hash", "payload_hash"])
+        expect(text).not.toContain(k);
+    }
+    const own = await json(await post(read, {}, answer.editKey));
+    expect(own.ownResponse.values.dietary).toBe(hidden);
+    expect(JSON.stringify(own.poll)).not.toContain(hidden);
+    expect(snapshot()).toBe(before);
+    const replay = await json(await post(`/api/polls/${poll.id}/responses`, answer));
+    expect(replay.ownResponse.values.dietary).toBe(hidden);
+    const edit = await request(`/api/polls/${poll.id}/responses/${saved.responseId}`, undefined, {
+      method: "PATCH",
+      headers: {
+        Origin: "https://scheduler.example",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${answer.editKey}`,
+      },
+      body: JSON.stringify({
+        name: answer.name,
+        comment: "",
+        values: { ...answer.values, dietary: "編集後の非公開値" },
+        pollRevision: 0,
+        revision: 0,
+      }),
+    });
+    expect(edit.status).toBe(200);
+    const edited = await json(edit);
+    expect(edited.ownResponse.values.dietary).toBe("編集後の非公開値");
+    expect(JSON.stringify(edited.poll)).not.toContain("編集後の非公開値");
+  });
+  it("MCPのget_pollは所有者か正しい管理キーだけに非公開値を返し、他は秘匿する", async () => {
+    const { data, poll } = await setup();
+    const rpc = async (sub: string, args: Record<string, unknown>, name = "get_poll") => {
+      const r = await request("/mcp", await signed({ aud: config.ACCESS_MCP_AUD, sub }), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return (await json(r)).result;
+    };
+    const mine = await rpc("owner", { id: poll.id });
+    const minePoll = JSON.parse(mine.content[0].text);
+    expect(minePoll.access).toBe("organizer");
+    expect(minePoll.responses[0].values.dietary).toBe(hidden);
+    expect(minePoll.valuesSchema.properties.guests).toBeDefined();
+    const other = await rpc("other", { id: poll.id });
+    expect(other.content[0].text).not.toContain(hidden);
+    expect(JSON.parse(other.content[0].text).access).toBe("public");
+    const keyed = JSON.parse(
+      (await rpc("other", { id: poll.id, adminKey: data.adminKey })).content[0].text,
+    );
+    expect(keyed.access).toBe("organizer");
+    expect(keyed.responses[0].values.dietary).toBe(hidden);
+    const wrong = await rpc("other", { id: poll.id, adminKey: secret() });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).not.toContain(hidden);
+    const viaMcp = await rpc("other", { ...body(), form: attendance }, "create_poll");
+    const mcpPoll = JSON.parse(viaMcp.content[0].text);
+    expect(mcpPoll.form).toEqual(attendance);
+    const invalid = await rpc("other", { ...body(), form: { version: 1 } }, "create_poll");
+    expect(invalid.isError).toBe(true);
+    const answer = {
+      id: mcpPoll.id,
+      name: "MCP回答者",
+      comment: "",
+      values: { availability: { s0: "yes" }, guests: 1, dietary: "MCP-非公開" },
+      pollRevision: 0,
+      editKey: secret(),
+      idempotencyKey: crypto.randomUUID(),
+    };
+    const sent = JSON.parse((await rpc("other", answer, "submit_response")).content[0].text);
+    expect(sent.ownResponse.values.dietary).toBe("MCP-非公開");
+    expect(JSON.stringify(sent.poll)).not.toContain("MCP-非公開");
+    const both = await rpc(
+      "other",
+      { ...answer, idempotencyKey: crypto.randomUUID(), answers: ["yes"] },
+      "submit_response",
+    );
+    expect(both.isError).toBe(true);
+    expect(both.content[0].text).toMatch(/^422/);
+    expect(
+      JSON.stringify(JSON.parse((await rpc("owner", { id: mcpPoll.id })).content[0].text)),
+    ).not.toContain("MCP-非公開");
+
+    const edit = {
+      id: mcpPoll.id,
+      responseId: sent.responseId,
+      editKey: answer.editKey,
+      name: answer.name,
+      comment: "",
+      pollRevision: 0,
+    };
+    const updated = await rpc(
+      "other",
+      { ...edit, revision: 0, values: { ...answer.values, dietary: "MCP編集後の非公開値" } },
+      "update_response",
+    );
+    expect(updated.isError).not.toBe(true);
+    const updatedValue = JSON.parse(updated.content[0].text);
+    expect(updatedValue).toMatchObject({
+      responseId: sent.responseId,
+      ownResponse: { revision: 1, values: { dietary: "MCP編集後の非公開値" } },
+    });
+    expect(JSON.stringify(updatedValue.poll)).not.toContain("MCP編集後の非公開値");
+
+    const legacy = await rpc("other", { ...edit, revision: 1, answers: ["no"] }, "update_response");
+    expect(legacy.isError).not.toBe(true);
+    const legacyValue = JSON.parse(legacy.content[0].text);
+    expect(legacyValue).toMatchObject({
+      id: mcpPoll.id,
+      responses: [{ id: sent.responseId, revision: 2, answers: ["no"] }],
+    });
+    expect(legacyValue).not.toHaveProperty("ownResponse");
+    expect(legacyValue).not.toHaveProperty("poll");
+  });
+});
+
+describe("候補の追加・削除の経路ごとの認可（U7）", () => {
+  const attendance = FORM_TEMPLATES.find((t) => t.id === "attendance")!.form;
+  const hidden = "SECRET-候補編集の非公開値";
+  const D1 = "2026-11-01T12:00:00+09:00",
+    D2 = "2026-11-02T12:00:00+09:00";
+  const put = (path: string, data: unknown, key?: string, token?: string, origin = true) =>
+    request(path, token, {
+      method: "PUT",
+      headers: {
+        ...(origin ? { Origin: "https://scheduler.example" } : { Origin: "https://evil.example" }),
+        "Content-Type": "application/json",
+        ...(key !== undefined ? { Authorization: `Bearer ${key}` } : {}),
+      },
+      body: JSON.stringify(data),
+    });
+  const mcp = async (sub: string, args: Record<string, unknown>, name = "update_slots") => {
+    const r = await request("/mcp", await signed({ aud: config.ACCESS_MCP_AUD, sub }), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    return (await json(r)).result;
+  };
+  async function setup() {
+    const token = await signed(),
+      data = { ...body(), slots: [D1], form: attendance };
+    const poll = await json(await create(token, {}, data));
+    const editKey = secret();
+    const submitted = await request(`/api/polls/${poll.id}/responses`, undefined, {
+      method: "POST",
+      headers: { Origin: "https://scheduler.example", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "回答者",
+        comment: "",
+        values: { availability: { s0: "yes" }, guests: 1, dietary: hidden },
+        pollRevision: 0,
+        editKey,
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    });
+    expect(submitted.status).toBe(200);
+    return { token, data, poll, editKey, saved: await json(submitted) };
+  }
+  it("管理キー（Bearer）と所有者だけが候補を変更でき、偽装・別所有者・Origin違反・古いrevisionを拒否し保存値を保持", async () => {
+    const { token, data, poll, editKey } = await setup();
+    const keyed = `/api/polls/${poll.id}/slots`,
+      owned = `/api/create/polls/${poll.id}/slots`;
+    const edit = { slots: [{ id: "s0", start: D1 }, { start: D2 }], revision: 0 };
+    const before = snapshot();
+    for (const r of [
+      await put(keyed, edit),
+      await put(keyed, edit, secret()),
+      await put(keyed, edit, editKey),
+      await put(keyed, edit, undefined, token),
+      await put(owned, edit, undefined, await signed({ sub: "other" })),
+    ])
+      expect(r.status).toBe(403);
+    expect((await put(owned, edit)).status).toBe(401);
+    expect((await put(owned, edit, data.adminKey)).status).toBe(401);
+    expect(
+      (
+        await request(owned, undefined, {
+          method: "PUT",
+          headers: {
+            Origin: "https://scheduler.example",
+            "Content-Type": "application/json",
+            "Cf-Access-Authenticated-User-Email": "owner@example.com",
+          },
+          body: JSON.stringify(edit),
+        })
+      ).status,
+    ).toBe(401);
+    expect((await put(keyed, edit, data.adminKey, undefined, false)).status).toBe(403);
+    expect((await put(owned, edit, undefined, token, false)).status).toBe(403);
+    expect((await put(keyed, { ...edit, revision: 1 }, data.adminKey)).status).toBe(409);
+    expect((await put(owned, { ...edit, revision: 1 }, undefined, token)).status).toBe(409);
+    expect(
+      (await put(keyed, { ...edit, slots: [{ id: "s0", start: D2 }] }, data.adminKey)).status,
+    ).toBe(422);
+    expect(snapshot()).toBe(before);
+    const byKey = await put(keyed, edit, data.adminKey);
+    expect(byKey.status).toBe(200);
+    expect(byKey.headers.get("Cache-Control")).toBe("no-store");
+    const text = await byKey.text();
+    for (const k of [data.adminKey, editKey, "admin_hash", "edit_hash", "payload_hash"])
+      expect(text).not.toContain(k);
+    const changed = JSON.parse(text);
+    expect(changed).toMatchObject({ revision: 1, slots: [D1, D2] });
+    expect(changed.slotIds[0]).toBe("s0");
+    expect(changed.responses[0]).toMatchObject({ answers: ["yes", ""] });
+    expect(changed.responses[0].values.dietary).toBe(hidden);
+    const shared = await request(`/api/polls/${poll.id}`);
+    expect(await shared.text()).not.toContain(hidden);
+    const byOwner = await put(
+      owned,
+      { slots: [{ id: changed.slotIds[1], start: D2 }], revision: 1 },
+      undefined,
+      token,
+    );
+    expect(byOwner.status).toBe(200);
+    expect(byOwner.headers.get("Cache-Control")).toBe("no-store");
+    expect(await json(byOwner)).toMatchObject({
+      revision: 2,
+      slots: [D2],
+      slotIds: [changed.slotIds[1]],
+      responses: [{ answers: [""] }],
+    });
+    // Respondents with the old revision are asked to reload.
+    const stale = await request(`/api/polls/${poll.id}/responses`, undefined, {
+      method: "POST",
+      headers: { Origin: "https://scheduler.example", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "遅れた回答",
+        comment: "",
+        answers: ["yes"],
+        pollRevision: 0,
+        editKey: secret(),
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    });
+    expect(stale.status).toBe(409);
+  });
+  it("MCPのupdate_slotsは所有者本人か正しいadminKeyだけが実行でき、それ以外は403で保存値を変えない", async () => {
+    const { data, poll } = await setup();
+    const edit = { id: poll.id, slots: [{ id: "s0", start: D1 }, { start: D2 }], revision: 0 };
+    const before = snapshot();
+    const other = await mcp("other", edit);
+    expect(other.isError).toBe(true);
+    expect(other.content[0].text).toMatch(/^403/);
+    const wrong = await mcp("owner", { ...edit, adminKey: secret() });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).toMatch(/^403/);
+    const stale = await mcp("owner", { ...edit, revision: 3 });
+    expect(stale.content[0].text).toMatch(/^409/);
+    const invalid = await mcp("owner", { ...edit, slots: [{ start: D1 }, { start: D1 }] });
+    expect(invalid.isError).toBe(true);
+    expect(snapshot()).toBe(before);
+    const mine = await mcp("owner", edit);
+    expect(mine.isError).not.toBe(true);
+    const changed = JSON.parse(mine.content[0].text);
+    expect(changed).toMatchObject({ revision: 1, slots: [D1, D2] });
+    expect(changed.responses[0].values.dietary).toBe(hidden);
+    const keyed = await mcp("other", {
+      id: poll.id,
+      slots: [{ id: changed.slotIds[1], start: D2 }],
+      revision: 1,
+      adminKey: data.adminKey,
+    });
+    expect(keyed.isError).not.toBe(true);
+    expect(JSON.parse(keyed.content[0].text)).toMatchObject({ revision: 2, slots: [D2] });
+    const read = JSON.parse((await mcp("other", { id: poll.id }, "get_poll")).content[0].text);
+    expect(read.access).toBe("public");
+    expect(JSON.stringify(read)).not.toContain(hidden);
+    expect(read.valuesSchema.properties.availability.required).toEqual([changed.slotIds[1]]);
+  });
+});
+
+describe("計算項目の経路（U10・R23）", () => {
+  const mcp = async (sub: string, name: string, args: Record<string, unknown>) => {
+    const r = await request("/mcp", await signed({ aud: config.ACCESS_MCP_AUD, sub }), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    return (await json(r)).result as { isError?: boolean; content: { text: string }[] };
+  };
+  const submit = (id: string, values: unknown) =>
+    request(`/api/polls/${id}/responses`, undefined, {
+      method: "POST",
+      headers: { Origin: "https://scheduler.example", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "カレー",
+        comment: "",
+        values,
+        pollRevision: 0,
+        editKey: secret(),
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    });
+  const order = {
+    attendance: { s0: "yes" },
+    curry: "keema",
+    spice: "5",
+    toppings: ["egg"],
+    party_size: 2,
+  };
+  it("作成APIで保存した計算定義を共有GET・MCP・送信応答で同じ結果として返し、偽装は422", async () => {
+    const poll = await json(
+      await create(await signed(), {}, { ...body(), form: CURRY_LUNCH_FORM }),
+    );
+    expect(poll.form.version).toBe(2);
+    const forged = await submit(poll.id, { ...order, total: "1" });
+    expect(forged.status).toBe(422);
+    const saved = await submit(poll.id, order);
+    expect(saved.status).toBe(200);
+    const result = {
+      total: { status: "ok", value: "1120" },
+      per_person: { status: "ok", value: "560" },
+    };
+    expect((await json(saved)).ownResponse.computed).toEqual(result);
+    const shared = await json(await request(`/api/polls/${poll.id}`));
+    expect(shared.responses[0].computed).toEqual(result);
+    const viaMcp = JSON.parse((await mcp("other", "get_poll", { id: poll.id })).content[0]!.text);
+    expect(viaMcp.access).toBe("public");
+    expect(viaMcp.responses[0].computed).toEqual(result);
+    // The values schema for MCP has no computed keys.
+    expect(Object.keys(viaMcp.valuesSchema.properties)).not.toContain("total");
+    const mcpForged = await mcp("other", "submit_response", {
+      id: poll.id,
+      name: "AI",
+      comment: "",
+      values: { ...order, per_person: "1" },
+      pollRevision: 0,
+      editKey: secret(),
+      idempotencyKey: crypto.randomUUID(),
+    });
+    expect(mcpForged.isError).toBe(true);
+    expect(mcpForged.content[0]!.text).toMatch(/^422: .*per_person/);
+  });
+  it.each([
+    [{ op: "pow", args: [{ literal: 1 }, { literal: 2 }] }, "op は"],
+    [{ op: "divide", args: [{ literal: 1 }, { literal: 0 }] }, "入力にかかわらず0で割る"],
+  ])("不正な計算定義 %j は作成APIとMCPで422", async (expr, message) => {
+    const broken = JSON.parse(JSON.stringify(CURRY_LUNCH_FORM));
+    broken.computed.total.expr = expr;
+    const http = await create(await signed(), {}, { ...body(), form: broken });
+    expect(http.status).toBe(422);
+    expect((await json(http)).error).toContain(message);
+    const viaMcp = await mcp("owner", "create_poll", { ...body(), form: broken });
+    expect(viaMcp.isError).toBe(true);
+    expect(viaMcp.content[0]!.text).toMatch(/^422: /);
+    expect(viaMcp.content[0]!.text).toContain(message);
   });
 });
