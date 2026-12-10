@@ -1,5 +1,5 @@
 import { fieldValueSchema } from "./answer";
-import type { AnswerValues, FormDefinition } from "./schema";
+import type { AnswerValues, Field, FormDefinition } from "./schema";
 import { primaryFieldId } from "./validate";
 import { evaluateVisibility, hasValue, ownValue } from "./visibility";
 
@@ -43,37 +43,63 @@ export function decodeStoredValues(raw: string, primaryFieldId: string): AnswerV
 }
 
 /**
- * Values as shown and counted now: drops fields not in the definition, values
- * that no longer fit their field, answers on deleted slots, and values whose
- * field became hidden (e.g. an `anySlot` condition that relied on a deleted
- * slot). New slots stay unanswered (absent).
+ * Reader of stored answers for one poll. Field schemas are built once and
+ * reused for every row of the poll.
+ *
+ * `current` keeps the values as shown and counted now: drops fields not in the
+ * definition, values that no longer fit their field, answers on deleted slots,
+ * and values whose field became hidden (e.g. an `anySlot` condition that relied
+ * on a deleted slot). New slots stay unanswered (absent).
  */
+export function answerReader(form: FormDefinition, slotIds: readonly string[]) {
+  const primaryId = primaryFieldId(form);
+  type Check =
+    | { kind: "primary"; id: string; options: Set<string> }
+    | { kind: "field"; id: string; field: Field; schema: ReturnType<typeof fieldValueSchema> };
+  const checks: Check[] = Object.entries(form.fields).map(([id, field]) =>
+    field.type === "perSlot.choice"
+      ? { kind: "primary", id, options: new Set(field.options.map((o) => o.value)) }
+      : { kind: "field", id, field, schema: fieldValueSchema(field, slotIds) },
+  );
+  const current = (stored: AnswerValues): AnswerValues => {
+    const kept: AnswerValues = {};
+    for (const check of checks) {
+      const value = ownValue(stored, check.id);
+      if (check.kind === "primary") {
+        kept[check.id] = Object.fromEntries(
+          slotIds.flatMap((slotId) => {
+            const answer = ownValue(value, slotId);
+            return typeof answer === "string" && check.options.has(answer)
+              ? [[slotId, answer]]
+              : [];
+          }),
+        );
+        continue;
+      }
+      const parsed = check.schema.safeParse(value);
+      if (parsed.success && hasValue(check.field, parsed.data, slotIds))
+        kept[check.id] = parsed.data as AnswerValues[string];
+    }
+    const visibility = evaluateVisibility(form, kept, slotIds);
+    const out: AnswerValues = {};
+    for (const [id, value] of Object.entries(kept)) if (visibility.fields.get(id)) out[id] = value;
+    return out;
+  };
+  return {
+    primaryFieldId: primaryId,
+    current,
+    /** Reads a stored row (legacy array or v2) into the values for the current slots. */
+    read: (raw: string) => current(decodeStoredValues(raw, primaryId)),
+  };
+}
+
+/** Values as shown and counted now (see `answerReader`). */
 export function currentValues(
   form: FormDefinition,
   slotIds: readonly string[],
   stored: AnswerValues,
 ): AnswerValues {
-  const kept: AnswerValues = {};
-  for (const [id, field] of Object.entries(form.fields)) {
-    const value = ownValue(stored, id);
-    if (field.type === "perSlot.choice") {
-      const options = new Set(field.options.map((o) => o.value));
-      kept[id] = Object.fromEntries(
-        slotIds.flatMap((slotId) => {
-          const answer = ownValue(value, slotId);
-          return typeof answer === "string" && options.has(answer) ? [[slotId, answer]] : [];
-        }),
-      );
-      continue;
-    }
-    const parsed = fieldValueSchema(field, slotIds).safeParse(value);
-    if (parsed.success && hasValue(field, parsed.data, slotIds))
-      kept[id] = parsed.data as AnswerValues[string];
-  }
-  const visibility = evaluateVisibility(form, kept, slotIds);
-  const out: AnswerValues = {};
-  for (const [id, value] of Object.entries(kept)) if (visibility.fields.get(id)) out[id] = value;
-  return out;
+  return answerReader(form, slotIds).current(stored);
 }
 
 /** Reads a stored row into the values for the current slots. */
@@ -82,7 +108,7 @@ export function readStoredAnswer(
   slotIds: readonly string[],
   raw: string,
 ): AnswerValues {
-  return currentValues(form, slotIds, decodeStoredValues(raw, primaryFieldId(form)));
+  return answerReader(form, slotIds).read(raw);
 }
 
 /** Current slots without an answer on the primary field ("未回答"). */

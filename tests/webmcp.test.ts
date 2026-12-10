@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicPoll } from "../server/service";
+import { STANDARD_FORM } from "../shared/form";
 import {
   answerContext,
   applyAnswerFill,
@@ -13,6 +14,8 @@ const poll: PublicPoll = {
   description: "オンライン",
   slots: ["2027-01-05T10:00:00+09:00", "2027-01-06T10:00:00+09:00", "2027-01-07T10:00:00+09:00"],
   slotEnds: ["2027-01-05T11:00:00+09:00", "2027-01-06T11:00:00+09:00", "2027-01-07T11:00:00+09:00"],
+  slotIds: ["s0", "s1", "s2"],
+  form: STANDARD_FORM,
   status: "open",
   selectedSlot: null,
   revision: 2,
@@ -23,9 +26,17 @@ const poll: PublicPoll = {
       name: "PRIVATE NAME",
       comment: "PRIVATE COMMENT",
       answers: ["yes", "maybe", "no"],
+      values: { availability: { s0: "yes", s1: "maybe", s2: "no" } },
       revision: 0,
     },
-    { id: "r2", name: "OTHER", comment: "", answers: ["yes", "no", "no"], revision: 1 },
+    {
+      id: "r2",
+      name: "OTHER",
+      comment: "",
+      answers: ["yes", "no", "no"],
+      values: { availability: { s0: "yes", s1: "no", s2: "no" } },
+      revision: 1,
+    },
   ],
 };
 const empty = { name: "", comment: "", answers: ["", "", ""] };

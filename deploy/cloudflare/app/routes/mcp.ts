@@ -11,6 +11,7 @@ import {
   stateSchema,
   keySchema,
 } from "../server/rules";
+import { answerJsonSchema } from "../shared/form";
 const handler = defineHandler(async (c) => {
   if (c.req.method !== "POST") {
     c.header("Allow", "POST");
@@ -37,7 +38,7 @@ const handler = defineHandler(async (c) => {
     "create_poll",
     {
       description:
-        "候補日時(JST)で日程調整を作成。時間帯はslotsに開始、任意のslotEndsに同じ順の終了日時（同日で開始より後）を指定。adminKeyはクライアントで生成した32byte乱数のbase64url(43字)。必ず保管し再送も同一キー。共有URL所持者に名前/回答/コメントが見えることを利用者へ明示。戻り値のidから /p/id を共有。",
+        "候補日時(JST)で日程調整を作成。時間帯はslotsに開始、任意のslotEndsに同じ順の終了日時（同日で開始より後）を指定。adminKeyはクライアントで生成した32byte乱数のbase64url(43字)。必ず保管し再送も同一キー。任意のformは回答フォーム定義（version 1、fields、ui）で、省略時は候補ごとの○△×。不正な定義は422。作成後は変更できない。共有URL所持者に名前・コメントと公開範囲public（リンクを知っている人）の回答項目が見え、organizer（主催者のみ）の項目は主催者と回答者本人だけが見られることを利用者へ明示。戻り値のidから /p/id を共有。",
       inputSchema: createSchema,
     },
     (b) => output(() => service.create(b)),
@@ -45,16 +46,21 @@ const handler = defineHandler(async (c) => {
   server.registerTool(
     "get_poll",
     {
-      description: "共有IDの日程調整と回答を取得。秘密情報は含まない。",
-      inputSchema: z.object({ id: z.string().uuid() }),
+      description:
+        "共有IDの日程調整と回答を取得。秘密情報は含まない。slots・slotEnds・slotIdsは同じ順。formは回答フォーム定義、valuesSchemaは回答のvaluesの入力スキーマ。主催者のみの項目の値は、この日程の所有者本人か正しいadminKeyを渡した時だけ含め（access: organizer）、それ以外は含めない（access: public）。誤ったadminKeyは403。",
+      inputSchema: z.object({ id: z.string().uuid(), adminKey: keySchema.optional() }),
     },
-    (b) => output(() => service.get(b.id)),
+    (b) =>
+      output(async () => {
+        const { poll, access } = await service.mcpView(b.id, b.adminKey);
+        return { ...poll, access, valuesSchema: answerJsonSchema(poll.form, poll.slotIds) };
+      }),
   );
   server.registerTool(
     "submit_response",
     {
       description:
-        "全候補へyes/maybe/noで回答。editKeyはクライアント生成32byte乱数base64urlで本人が保管。名前/回答/コメントはURL所持者に公開。",
+        "回答を送信。valuesはget_pollのvaluesSchemaに従う項目IDごとの値（主項目は候補IDごとの選択）。旧形式のanswers（候補順の主項目の値、標準はyes/maybe/no）も可。answersとvaluesの同時指定は422。全候補への明示回答が必要。pollRevisionが古いと409。editKeyはクライアント生成32byte乱数base64urlで本人が保管。名前・コメントと公開範囲publicの項目はURL所持者に公開、organizerの項目は主催者と本人だけ。戻り値のownResponseは本人の全項目。",
       inputSchema: responseSchema.extend({ id: z.string().uuid() }),
     },
     ({ id, ...b }) => output(() => service.submit(id, b)),
@@ -62,14 +68,19 @@ const handler = defineHandler(async (c) => {
   server.registerTool(
     "update_response",
     {
-      description: "本人のeditKeyで回答編集。取得した最新の回答revisionとpollRevisionが必要。",
+      description:
+        "本人のeditKeyで回答編集。取得した最新の回答revisionとpollRevisionが必要（古いと409）。valuesかanswers（旧形式）のどちらか一方を指定。valuesで編集した時はpoll（共有用）・responseId・ownResponse（本人の全項目）を返し、answersで編集した時は共有用の日程を返す。",
       inputSchema: updateSchema.extend({
         id: z.string().uuid(),
         responseId: z.string().uuid(),
         editKey: keySchema,
       }),
     },
-    ({ id, responseId, editKey, ...b }) => output(() => service.update(id, responseId, b, editKey)),
+    ({ id, responseId, editKey, ...b }) =>
+      output(async () => {
+        const saved = await service.update(id, responseId, b, editKey);
+        return b.answers === undefined ? saved : saved.poll;
+      }),
   );
   server.registerTool(
     "set_poll_state",

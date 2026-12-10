@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { MAX_SLOTS } from "./limits";
+import { OPTION_VALUE_PATTERN } from "../shared/form/schema";
 export class AppError extends Error {
   constructor(
     public status: number,
@@ -34,6 +35,12 @@ export const createSchema = z
     slotEnds: z.array(slot).min(1).max(MAX_SLOTS).optional(),
     adminKey: keySchema,
     idempotencyKey: requestKey,
+    /**
+     * Answer form definition, checked by `validateForm` in the service. Kept
+     * last and absent when omitted, so payload hashes of older create requests
+     * stay the same.
+     */
+    form: z.unknown().optional(),
   })
   .strict()
   .superRefine((v, ctx) => {
@@ -51,13 +58,29 @@ export const ownerStateSchema = z
   .object({ status: z.enum(["open", "closed"]), revision: revisionSchema })
   .strict();
 export const deleteSchema = z.object({ revision: revisionSchema }).strict();
+/**
+ * `answers` is the legacy form: primary-field option values in the current slot
+ * order. `values` is keyed by field ID and checked against the stored
+ * definition by the service. Exactly one of them is required (checked by the
+ * service, so these objects stay extendable for MCP). Absent keys stay absent
+ * after parsing, so payload hashes of older requests stay the same.
+ */
 export const responseFields = {
   name: z.string().trim().min(1).max(40),
   comment: z.string().trim().max(200).default(""),
   answers: z
-    .array(z.enum(["yes", "maybe", "no"]))
+    .array(
+      z
+        .string()
+        .regex(
+          OPTION_VALUE_PATTERN,
+          "回答は主項目の選択肢の値（例: yes・maybe・no）にしてください。",
+        ),
+    )
     .min(1)
-    .max(MAX_SLOTS),
+    .max(MAX_SLOTS)
+    .optional(),
+  values: z.unknown().optional(),
   pollRevision: revisionSchema,
 };
 export const responseSchema = z

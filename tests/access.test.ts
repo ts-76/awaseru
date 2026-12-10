@@ -29,6 +29,10 @@ import { POST as respondRoute } from "../routes/api/polls/[id]/responses/index";
 import { PATCH as editRoute } from "../routes/api/polls/[id]/responses/[responseId]";
 import { PATCH as stateRoute } from "../routes/api/polls/[id]/state";
 import { POST as mcpRoute } from "../routes/mcp";
+import { POST as organizerViewRoute } from "../routes/api/polls/[id]/organizer-view";
+import { GET as ownerOrganizerViewRoute } from "../routes/api/create/polls/[id]/organizer-view";
+import { POST as readOwnRoute } from "../routes/api/polls/[id]/responses/[responseId]/read";
+import { FORM_TEMPLATES } from "../shared/form";
 const config = {
   ACCESS_OWNER_EMAIL: "owner@example.com",
   ACCESS_TEAM_DOMAIN: "fixture.cloudflareaccess.com",
@@ -151,6 +155,9 @@ beforeEach(() => {
   app.post("/api/polls/:id/responses", handler(respondRoute));
   app.patch("/api/polls/:id/responses/:responseId", handler(editRoute));
   app.patch("/api/polls/:id/state", handler(stateRoute));
+  app.post("/api/polls/:id/organizer-view", handler(organizerViewRoute));
+  app.get("/api/create/polls/:id/organizer-view", handler(ownerOrganizerViewRoute));
+  app.post("/api/polls/:id/responses/:responseId/read", handler(readOwnRoute));
   app.all("/mcp", handler(mcpRoute));
 });
 afterEach(() => database.close());
@@ -259,6 +266,10 @@ describe("Cloudflare Access origin boundary with real RSA signed fixtures", () =
       }),
     });
     expect(edited.status).toBe(200);
+    expect(await json(edited)).toMatchObject({
+      id: p.id,
+      responses: [{ id: saved.responseId, comment: "更新", answers: ["maybe"], revision: 1 }],
+    });
     const closed = await request(`/api/polls/${p.id}/state`, undefined, {
       method: "PATCH",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${input.adminKey}` },
@@ -886,5 +897,207 @@ describe("ログイン所有者の詳細管理", () => {
     expect((await request(path + "/manage", token)).status).toBe(404);
     expect((await change(token, { status: "closed", revision: 2 })).status).toBe(404);
     expect(snapshot()).toBe(deleted);
+  });
+});
+
+describe("主催者のみの項目の経路ごとの認可（U6）", () => {
+  const hidden = "SECRET-経路の非公開値";
+  const attendance = FORM_TEMPLATES.find((t) => t.id === "attendance")!.form;
+  const post = (path: string, data: unknown, key?: string, token?: string) =>
+    request(path, token, {
+      method: "POST",
+      headers: {
+        Origin: "https://scheduler.example",
+        "Content-Type": "application/json",
+        ...(key !== undefined ? { Authorization: `Bearer ${key}` } : {}),
+      },
+      body: JSON.stringify(data),
+    });
+  async function setup() {
+    const token = await signed(),
+      data = { ...body(), slots: ["2026-11-01T12:00:00+09:00"], form: attendance };
+    const created = await create(token, {}, data);
+    expect(created.status).toBe(200);
+    const poll = await json(created);
+    expect(poll.slotIds).toEqual(["s0"]);
+    const editKey = secret(),
+      answer = {
+        name: "回答者",
+        comment: "",
+        values: { availability: { s0: "yes" }, guests: 1, dietary: hidden },
+        pollRevision: 0,
+        editKey,
+        idempotencyKey: crypto.randomUUID(),
+      };
+    const submitted = await post(`/api/polls/${poll.id}/responses`, answer);
+    expect(submitted.status).toBe(200);
+    const saved = await json(submitted);
+    expect(saved.ownResponse.values.dietary).toBe(hidden);
+    expect(JSON.stringify(saved.poll)).not.toContain(hidden);
+    return { token, data, poll, answer, saved };
+  }
+  it("共有GET・SSR・作成応答に出さず、管理キー・所有者・本人の取得だけが返す（no-store）", async () => {
+    const { token, data, poll, answer, saved } = await setup();
+    for (const r of [
+      await request(`/api/polls/${poll.id}`),
+      await request(`/p/${poll.id}`),
+      await create(token, {}, data),
+    ]) {
+      expect(r.status).toBe(200);
+      expect(await r.text()).not.toContain(hidden);
+    }
+    const before = snapshot();
+    const view = `/api/polls/${poll.id}/organizer-view`,
+      owned = `/api/create/polls/${poll.id}/organizer-view`,
+      read = `/api/polls/${poll.id}/responses/${saved.responseId}/read`;
+    for (const r of [
+      await post(view, {}),
+      await post(view, {}, secret()),
+      await post(view, {}, answer.editKey),
+      await post(view, {}, undefined, token),
+      await request(owned, await signed({ sub: "other" })),
+      await post(read, {}),
+      await post(read, {}, secret()),
+      await post(read, {}, data.adminKey),
+    ])
+      expect(r.status).toBe(403);
+    expect((await request(owned)).status).toBe(401);
+    expect(
+      (
+        await request(owned, undefined, {
+          headers: { "Cf-Access-Authenticated-User-Email": "owner@example.com" },
+        })
+      ).status,
+    ).toBe(401);
+    for (const r of [
+      await post(view, {}, data.adminKey),
+      await request(owned, token),
+      await post(read, {}, answer.editKey),
+    ]) {
+      expect(r.status).toBe(200);
+      expect(r.headers.get("Cache-Control")).toBe("no-store");
+      const text = await r.text();
+      expect(text).toContain(hidden);
+      for (const k of [data.adminKey, answer.editKey, "admin_hash", "edit_hash", "payload_hash"])
+        expect(text).not.toContain(k);
+    }
+    const own = await json(await post(read, {}, answer.editKey));
+    expect(own.ownResponse.values.dietary).toBe(hidden);
+    expect(JSON.stringify(own.poll)).not.toContain(hidden);
+    expect(snapshot()).toBe(before);
+    const replay = await json(await post(`/api/polls/${poll.id}/responses`, answer));
+    expect(replay.ownResponse.values.dietary).toBe(hidden);
+    const edit = await request(`/api/polls/${poll.id}/responses/${saved.responseId}`, undefined, {
+      method: "PATCH",
+      headers: {
+        Origin: "https://scheduler.example",
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${answer.editKey}`,
+      },
+      body: JSON.stringify({
+        name: answer.name,
+        comment: "",
+        values: { ...answer.values, dietary: "編集後の非公開値" },
+        pollRevision: 0,
+        revision: 0,
+      }),
+    });
+    expect(edit.status).toBe(200);
+    const edited = await json(edit);
+    expect(edited.ownResponse.values.dietary).toBe("編集後の非公開値");
+    expect(JSON.stringify(edited.poll)).not.toContain("編集後の非公開値");
+  });
+  it("MCPのget_pollは所有者か正しい管理キーだけに非公開値を返し、他は秘匿する", async () => {
+    const { data, poll } = await setup();
+    const rpc = async (sub: string, args: Record<string, unknown>, name = "get_poll") => {
+      const r = await request("/mcp", await signed({ aud: config.ACCESS_MCP_AUD, sub }), {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Accept: "application/json, text/event-stream",
+        },
+        body: JSON.stringify({
+          jsonrpc: "2.0",
+          id: 1,
+          method: "tools/call",
+          params: { name, arguments: args },
+        }),
+      });
+      return (await json(r)).result;
+    };
+    const mine = await rpc("owner", { id: poll.id });
+    const minePoll = JSON.parse(mine.content[0].text);
+    expect(minePoll.access).toBe("organizer");
+    expect(minePoll.responses[0].values.dietary).toBe(hidden);
+    expect(minePoll.valuesSchema.properties.guests).toBeDefined();
+    const other = await rpc("other", { id: poll.id });
+    expect(other.content[0].text).not.toContain(hidden);
+    expect(JSON.parse(other.content[0].text).access).toBe("public");
+    const keyed = JSON.parse(
+      (await rpc("other", { id: poll.id, adminKey: data.adminKey })).content[0].text,
+    );
+    expect(keyed.access).toBe("organizer");
+    expect(keyed.responses[0].values.dietary).toBe(hidden);
+    const wrong = await rpc("other", { id: poll.id, adminKey: secret() });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).not.toContain(hidden);
+    const viaMcp = await rpc("other", { ...body(), form: attendance }, "create_poll");
+    const mcpPoll = JSON.parse(viaMcp.content[0].text);
+    expect(mcpPoll.form).toEqual(attendance);
+    const invalid = await rpc("other", { ...body(), form: { version: 1 } }, "create_poll");
+    expect(invalid.isError).toBe(true);
+    const answer = {
+      id: mcpPoll.id,
+      name: "MCP回答者",
+      comment: "",
+      values: { availability: { s0: "yes" }, guests: 1, dietary: "MCP-非公開" },
+      pollRevision: 0,
+      editKey: secret(),
+      idempotencyKey: crypto.randomUUID(),
+    };
+    const sent = JSON.parse((await rpc("other", answer, "submit_response")).content[0].text);
+    expect(sent.ownResponse.values.dietary).toBe("MCP-非公開");
+    expect(JSON.stringify(sent.poll)).not.toContain("MCP-非公開");
+    const both = await rpc(
+      "other",
+      { ...answer, idempotencyKey: crypto.randomUUID(), answers: ["yes"] },
+      "submit_response",
+    );
+    expect(both.isError).toBe(true);
+    expect(both.content[0].text).toMatch(/^422/);
+    expect(
+      JSON.stringify(JSON.parse((await rpc("owner", { id: mcpPoll.id })).content[0].text)),
+    ).not.toContain("MCP-非公開");
+
+    const edit = {
+      id: mcpPoll.id,
+      responseId: sent.responseId,
+      editKey: answer.editKey,
+      name: answer.name,
+      comment: "",
+      pollRevision: 0,
+    };
+    const updated = await rpc(
+      "other",
+      { ...edit, revision: 0, values: { ...answer.values, dietary: "MCP編集後の非公開値" } },
+      "update_response",
+    );
+    expect(updated.isError).not.toBe(true);
+    const updatedValue = JSON.parse(updated.content[0].text);
+    expect(updatedValue).toMatchObject({
+      responseId: sent.responseId,
+      ownResponse: { revision: 1, values: { dietary: "MCP編集後の非公開値" } },
+    });
+    expect(JSON.stringify(updatedValue.poll)).not.toContain("MCP編集後の非公開値");
+
+    const legacy = await rpc("other", { ...edit, revision: 1, answers: ["no"] }, "update_response");
+    expect(legacy.isError).not.toBe(true);
+    const legacyValue = JSON.parse(legacy.content[0].text);
+    expect(legacyValue).toMatchObject({
+      id: mcpPoll.id,
+      responses: [{ id: sent.responseId, revision: 2, answers: ["no"] }],
+    });
+    expect(legacyValue).not.toHaveProperty("ownResponse");
+    expect(legacyValue).not.toHaveProperty("poll");
   });
 });
