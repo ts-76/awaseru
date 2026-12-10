@@ -807,13 +807,13 @@ export default function PollPage({ id }: Props) {
           <h2>
             みんなの回答 <span className="count">{results.responses.length}人</span>
           </h2>
-          {organizerPoll && hasOrganizerFields(poll.form) && (
-            <span className="scope-note">主催者のみの項目を含めて表示しています</span>
-          )}
           <button type="button" className="text-button" onClick={reload}>
             最新の回答を確認
           </button>
         </div>
+        {organizerPoll && hasOrganizerFields(poll.form) && (
+          <p className="scope-note">主催者のみの項目を含めて表示しています</p>
+        )}
         <Notice error={resultsError} />
         <AnswerResults
           poll={results}

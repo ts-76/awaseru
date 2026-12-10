@@ -2194,6 +2194,7 @@ td.answer.custom {
   white-space: nowrap;
 }
 .scope-note {
+  margin: -12px 0 16px;
   font-size: 12px;
   color: var(--text-muted);
 }
