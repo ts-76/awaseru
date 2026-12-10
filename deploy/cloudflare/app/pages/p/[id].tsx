@@ -1,42 +1,73 @@
 import { useEffect, useRef, useState } from "react";
 import type { calendarLinks } from "../../server/calendar-links";
-import type { PublicPoll } from "../../server/service";
+import type { PublicPoll, ResponseView, SavedResponse } from "../../server/service";
 import type { Props } from "./[id].server";
 import {
-  api,
-  secret,
-  answerNames,
-  AnswerMark,
-  dateLabel,
-  Copy,
-  Notice,
-  saveKey,
-  readKey,
-  Visibility,
-} from "../_ui";
-import { AnswerPicker } from "../_answer-picker";
+  evaluateVisibility,
+  hasValue,
+  requiredMessage,
+  unansweredSlotIds,
+  type AnswerValues,
+  type FormDefinition,
+} from "../../shared/form";
+import { api, secret, dateLabel, Copy, Notice, saveKey, readKey, Visibility } from "../_ui";
+import { AnswerFields } from "../_answer-form";
+import { AnswerResults } from "../_answer-results";
 import {
+  checkDraft,
+  draftFromValues,
+  draftValues,
+  primaryField,
+  reconcileDraft,
+  type Draft,
+} from "../_answer-draft";
+import { CandidatePicker, type Candidate } from "../_candidate-picker";
+import { pickerCandidates, removedSlotIds, sameSlots, slotRequest } from "../_slot-edit";
+import {
+  agentResponse,
   answerContext,
   applyAnswerFill,
+  checkAgentSubmit,
   fillInputSchema,
+  hasOrganizerFields,
   registerWebMcpTools,
+  SUBMIT_ON_SCREEN,
   type AnswerForm,
 } from "../_webmcp";
 type SaveResult =
-  | { saved: true; message: string; response: AnswerForm | null }
+  | { saved: true; message: string; poll: PublicPoll; responseId: string }
   | { saved: false; message: string };
-function savedFields(poll: PublicPoll, responseId: string): AnswerForm | null {
-  const r = poll.responses.find((v) => v.id === responseId);
-  return r ? { name: r.name, comment: r.comment, answers: r.answers } : null;
+type Status = { status?: number; code?: string };
+/** Organizer view (organizer-only values). Kept apart from `poll`, which WebMCP reads. */
+type OrganizerData = { source: PublicPoll; poll: PublicPoll };
+
+function fieldLabels(form: FormDefinition, visibility: "public" | "organizer") {
+  return Object.values(form.fields)
+    .filter((f) => f.visibility === visibility && f.type !== "perSlot.choice")
+    .map((f) => f.label);
 }
+/** Unanswered slots plus required fields shown now but left empty. */
+function missingCount(form: FormDefinition, slotIds: string[], draft: Draft) {
+  const values = draftValues(form, draft);
+  const shown = evaluateVisibility(form, values, slotIds).fields;
+  const fields = Object.entries(form.fields).filter(
+    ([id, f]) =>
+      f.type !== "perSlot.choice" &&
+      f.required &&
+      shown.get(id) &&
+      (!hasValue(f, values[id], slotIds) || (f.type === "boolean" && values[id] !== true)),
+  ).length;
+  return unansweredSlotIds(form, slotIds, values as AnswerValues).length + fields;
+}
+
 export default function PollPage({ id }: Props) {
-  const [poll, setPoll] = useState<PublicPoll | null>(null),
+  const [poll, setPollState] = useState<PublicPoll | null>(null),
     [error, setError] = useState(""),
     [admin, setAdmin] = useState(""),
     [origin, setOrigin] = useState(""),
     [name, setName] = useState(""),
     [comment, setComment] = useState(""),
-    [answers, setAnswers] = useState<string[]>([]),
+    [draft, setDraft] = useState<Draft>({}),
     [editing, setEditing] = useState<{ id: string; key: string; revision: number } | null>(null),
     [pending, setPending] = useState(false),
     [success, setSuccess] = useState(""),
@@ -44,7 +75,13 @@ export default function PollPage({ id }: Props) {
     [adminMessage, setAdminMessage] = useState(""),
     [adminError, setAdminError] = useState(""),
     [armed, setArmed] = useState<"finalized" | "closed" | null>(null),
-    [missingCheck, setMissingCheck] = useState(false);
+    [missingCheck, setMissingCheck] = useState(false),
+    [organizer, setOrganizer] = useState<OrganizerData | null>(null);
+  /** Every public poll goes through here so the draft follows the current slots. */
+  function applyPoll(p: PublicPoll) {
+    setPollState(p);
+    setDraft((d) => reconcileDraft(p.form, p.slotIds, d));
+  }
   const [ownerAccess, setOwnerAccess] = useState<{ id: string; revision: number } | null>(null);
   const isOwner = ownerAccess?.id === id && ownerAccess.revision === poll?.revision;
   const canManage = !!admin || isOwner;
@@ -67,6 +104,36 @@ export default function PollPage({ id }: Props) {
       cancelled = true;
     };
   }, [id, poll?.revision]);
+  // The organizer view is fetched only with management rights and never replaces `poll`.
+  useEffect(() => {
+    let cancelled = false;
+    if (!poll || poll.id !== id || !canManage) return;
+    const revision = poll.revision;
+    void (async () => {
+      try {
+        const response = isOwner
+          ? await fetch(`/api/create/polls/${id}/organizer-view`, {
+              redirect: "error",
+              cache: "no-store",
+            })
+          : await fetch(`/api/polls/${id}/organizer-view`, {
+              method: "POST",
+              headers: { Authorization: `Bearer ${admin}` },
+              redirect: "error",
+              cache: "no-store",
+            });
+        if (!response.ok) return;
+        const view = (await response.json()) as PublicPoll;
+        if (!cancelled && view.id === id && view.revision === revision)
+          setOrganizer({ source: poll, poll: view });
+      } catch {
+        /* The shared view stays on screen. */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, admin, isOwner, canManage, poll]);
   const [calendarAccess, setCalendarAccess] = useState<{
     revision: number;
     id: string;
@@ -132,32 +199,45 @@ export default function PollPage({ id }: Props) {
     }
   }
   const [assistNotice, setAssistNotice] = useState("");
-  // Agent tools are registered once per poll and read the latest page state from here.
-  const live = useRef({ poll, editing, name, comment, answers });
-  live.current = { poll, editing, name, comment, answers };
+  const [loadingOwn, setLoadingOwn] = useState(false);
+  const ownRead = useRef({ sequence: 0, pending: false });
+  const saving = useRef(false);
+  // Agent tools are registered once per poll and read the latest page state from here. Only the
+  // shared poll is kept here; the organizer view and the slot-edit response never are.
+  const live = useRef({ poll, editing, name, comment, draft });
+  live.current = { poll, editing, name, comment, draft };
   const saveRef = useRef<(form: AnswerForm) => Promise<SaveResult>>(async () => ({
     saved: false,
     message: "日程調整を読み込んでいます。",
   }));
   const loaded = poll?.id === id;
   useEffect(() => {
-    if (!loaded) return;
+    // The definition never changes after creation, so the schemas are built once per poll.
+    const form = live.current.poll?.form;
+    if (!loaded || !form) return;
     const controller = new AbortController();
+    const screenOnly = hasOrganizerFields(form);
+    const fillForm = (result: AnswerForm) => {
+      live.current = { ...live.current, ...result };
+      setName(result.name);
+      setComment(result.comment);
+      setDraft(result.draft);
+    };
     registerWebMcpTools(
       [
         {
           name: "get_poll_for_answer",
           title: "日程調整の候補を確認",
           description:
-            "この日程調整の題名・説明・受付状態・候補日時（日本時間）・候補ごとの○△×の人数と、回答フォームの入力中の内容を返します。fill_answer_form の candidate にはここで返す番号を使います。",
+            "この日程調整の題名・説明・受付状態・revision・候補日時（日本時間）と候補ID・候補ごとの回答の選択肢別人数、リンクを知っている人に公開される回答項目の定義と、回答フォームの入力中の内容を返します。fill_answer_form の candidate にはここで返す番号を使います。",
           inputSchema: { type: "object", properties: {}, additionalProperties: false },
           annotations: { readOnlyHint: true, untrustedContentHint: true },
           async execute() {
-            const { poll, editing, name, comment, answers } = live.current;
+            const { poll, editing, name, comment, draft } = live.current;
             if (!poll) throw new Error("日程調整を読み込んでいます。");
             return answerContext(
               poll,
-              { mode: editing ? "edit" : "new", name, comment, answers },
+              { mode: editing ? "edit" : "new", name, comment, draft },
               dateLabel,
             );
           },
@@ -166,16 +246,15 @@ export default function PollPage({ id }: Props) {
           name: "fill_answer_form",
           title: "回答フォームに入力",
           description:
-            "回答フォームに名前・コメント・候補ごとの○△×（yes/maybe/no）を入力します。保存はしません。回答者が画面で確認して送信するか、回答者の同意を得て submit_answer で送信します。",
-          inputSchema: fillInputSchema,
+            "回答フォームに名前・コメント・候補ごとの回答と、公開される回答項目の値を入力します。保存はしません。回答者が画面で確認して送信するか、回答者の同意を得て submit_answer で送信します。主催者だけが読める項目は入力できません。",
+          inputSchema: fillInputSchema(form),
           async execute(input) {
-            const { poll, editing, name, comment, answers } = live.current;
+            if (saving.current) throw new Error("保存しています。完了を待ってください。");
+            if (ownRead.current.pending) throw new Error("回答を読み込んでいます。");
+            const { poll, editing, name, comment, draft } = live.current;
             if (!poll) throw new Error("日程調整を読み込んでいます。");
-            const result = applyAnswerFill(poll, { name, comment, answers }, input);
-            live.current = { ...live.current, ...result.form };
-            setName(result.form.name);
-            setComment(result.form.comment);
-            setAnswers(result.form.answers);
+            const result = applyAnswerFill(poll, { name, comment, draft }, input);
+            fillForm(result.form);
             setSuccess("");
             setAssistNotice(
               "AIアシスタントが回答を入力しました。内容を確認してから送信してください。",
@@ -183,14 +262,18 @@ export default function PollPage({ id }: Props) {
             document
               .getElementById("answer-heading")
               ?.scrollIntoView({ behavior: scrollBehavior() });
+            const incomplete = result.unansweredCandidates.length || result.missingFields.length;
             return {
               filled: true,
               submitted: false,
               mode: editing ? "edit" : "new",
               unansweredCandidates: result.unansweredCandidates,
-              nextStep: result.unansweredCandidates.length
-                ? "未選択の候補があります。すべての候補に回答してから送信します。"
-                : "回答者が画面で確認して送信するか、回答者の同意を得て submit_answer で送信します。",
+              missingFields: result.missingFields,
+              nextStep: screenOnly
+                ? SUBMIT_ON_SCREEN
+                : incomplete
+                  ? "未入力の候補または必須項目があります。すべて入力してから送信します。"
+                  : "回答者が画面で確認して送信するか、回答者の同意を得て submit_answer で送信します。",
             };
           },
         },
@@ -198,23 +281,22 @@ export default function PollPage({ id }: Props) {
           name: "submit_answer",
           title: "回答を送信",
           description:
-            "回答フォームの内容を保存します。name・comment・answers を指定すると、fill_answer_form と同じ規則で入力してから保存します。保存した名前・回答・コメントは、参加URLを知っている人全員に公開されます。すべての候補に回答が必要です。回答者の同意を得てから呼んでください。",
-          inputSchema: fillInputSchema,
+            "回答フォームの内容を保存します。name・comment・answers・values を指定すると、fill_answer_form と同じ規則で入力してから保存します。保存した名前・回答・コメントと公開される回答項目は、参加URLを知っている人全員に公開されます。すべての候補に回答が必要です。回答者の同意を得てから呼んでください。" +
+            (screenOnly ? ` ${SUBMIT_ON_SCREEN}` : ""),
+          inputSchema: fillInputSchema(form),
           annotations: { consequentialHint: true },
           async execute(input) {
-            const { poll, editing, name, comment, answers } = live.current;
+            if (saving.current) throw new Error("保存しています。完了を待ってください。");
+            if (ownRead.current.pending) throw new Error("回答を読み込んでいます。");
+            const { poll, editing, name, comment, draft } = live.current;
             if (!poll) throw new Error("日程調整を読み込んでいます。");
-            let form: AnswerForm = { name, comment, answers };
+            let current: AnswerForm = { name, comment, draft };
             if (input && Object.keys(input).length) {
-              form = applyAnswerFill(poll, form, input).form;
-              live.current = { ...live.current, ...form };
-              setName(form.name);
-              setComment(form.comment);
-              setAnswers(form.answers);
-            } else if (poll.status !== "open")
-              throw new Error("この日程調整は回答を受け付けていません。");
-            if (!form.name.trim()) throw new Error("名前を入力してください。");
-            const result = await saveRef.current(form);
+              current = applyAnswerFill(poll, current, input).form;
+              fillForm(current);
+            }
+            checkAgentSubmit(poll, current);
+            const result = await saveRef.current(current);
             if (!result.saved) throw new Error(result.message);
             setAssistNotice(
               "AIアシスタントが回答を送信しました。内容が違う場合は、このまま編集して更新してください。",
@@ -223,7 +305,7 @@ export default function PollPage({ id }: Props) {
               submitted: true,
               mode: editing ? "updated" : "created",
               message: result.message,
-              response: result.response,
+              response: agentResponse(result.poll, result.responseId),
             };
           },
         },
@@ -242,7 +324,55 @@ export default function PollPage({ id }: Props) {
     if (success)
       successRef.current?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
   }, [success]);
+  /** Loads the respondent's own answer in full with the edit key; never falls back to shared data. */
+  async function openOwn(rid: string, key: string) {
+    if (saving.current) return false;
+    const sequence = ++ownRead.current.sequence;
+    ownRead.current.pending = true;
+    setLoadingOwn(true);
+    setError("");
+    setSuccess("");
+    setAssistNotice("");
+    try {
+      const r = await api<{ poll: PublicPoll; ownResponse: ResponseView }>(
+        `/api/polls/${id}/responses/${rid}/read`,
+        "POST",
+        undefined,
+        key,
+      );
+      if (sequence !== ownRead.current.sequence) return false;
+      applyPoll(r.poll);
+      request.current = null;
+      snapshot.current = null;
+      setEditing({ id: rid, key, revision: r.ownResponse.revision });
+      setName(r.ownResponse.name);
+      setComment(r.ownResponse.comment);
+      setDraft(draftFromValues(r.poll.form, r.ownResponse.values));
+      setMissingCheck(false);
+      return true;
+    } catch (e) {
+      if (sequence !== ownRead.current.sequence) return false;
+      if (live.current.editing) {
+        setEditing(null);
+        setDraft({});
+        setName("");
+        setComment("");
+        setMissingCheck(false);
+      }
+      setError(
+        `回答を読み込めませんでした。編集リンクを確認してください。（${(e as Error).message}）`,
+      );
+      return false;
+    } finally {
+      if (sequence === ownRead.current.sequence) {
+        ownRead.current.pending = false;
+        setLoadingOwn(false);
+      }
+    }
+  }
   useEffect(() => {
+    let cancelled = false;
+    setLoadingOwn(false);
     const fragment = new URLSearchParams(location.hash.slice(1));
     const a = fragment.get("admin") || readKey(`awaseru-admin-${id}`) || "";
     if (a) saveKey(`awaseru-admin-${id}`, a);
@@ -253,98 +383,113 @@ export default function PollPage({ id }: Props) {
     setOrigin(location.origin);
     api<PublicPoll>(`/api/polls/${id}`)
       .then((p) => {
-        setPoll(p);
-        setAnswers(p.slots.map(() => ""));
-        if (edit && rid) {
-          const r = p.responses.find((v) => v.id === rid);
-          if (r) {
-            setEditing({ id: rid, key: edit, revision: r.revision });
-            setName(r.name);
-            setComment(r.comment);
-            setAnswers(r.answers);
-          }
-        }
+        if (cancelled) return;
+        applyPoll(p);
+        if (edit && rid) void openOwn(rid, edit);
       })
-      .catch((e) => setError(e.message));
+      .catch((e) => {
+        if (!cancelled) setError(e.message);
+      });
+    return () => {
+      cancelled = true;
+      ownRead.current.sequence++;
+      ownRead.current.pending = false;
+    };
   }, [id]);
   async function reload() {
     try {
-      setPoll(await api<PublicPoll>(`/api/polls/${id}`));
+      applyPoll(await api<PublicPoll>(`/api/polls/${id}`));
       setError("");
     } catch (e) {
       setError((e as Error).message);
     }
   }
-  const saving = useRef(false);
   function submit(e: React.SubmitEvent) {
     e.preventDefault();
-    void saveAnswer({ name, comment, answers });
+    void saveAnswer({ name, comment, draft });
+  }
+  /** Applies a saved answer: the shared poll for everyone, the own answer (all fields) for the form. */
+  function applySaved(saved: SavedResponse, key: string) {
+    applyPoll(saved.poll);
+    setEditing({ id: saved.responseId, key, revision: saved.ownResponse.revision });
+    setName(saved.ownResponse.name);
+    setComment(saved.ownResponse.comment);
+    setDraft(draftFromValues(saved.poll.form, saved.ownResponse.values));
+    setMissingCheck(false);
   }
   /** Saves the given form with the existing APIs; the submit button and the agent tool share it. */
-  async function saveAnswer(form: AnswerForm): Promise<SaveResult> {
+  async function saveAnswer(input: AnswerForm): Promise<SaveResult> {
     const { poll, editing } = live.current;
     if (!poll) return { saved: false, message: "日程調整を読み込んでいます。" };
     if (saving.current) return { saved: false, message: "保存しています。完了を待ってください。" };
+    if (ownRead.current.pending) return { saved: false, message: "回答を読み込んでいます。" };
     setError("");
     setSuccess("");
     setAssistNotice("");
-    if (form.answers.length !== poll.slots.length || form.answers.some((v) => !v)) {
-      const message = "すべての候補で、○・△・×を選んでください。";
-      // Unanswered candidates are pointed out next to the submit button instead.
-      if (form.answers.length === poll.slots.length) setMissingCheck(true);
-      else setError(message);
+    const checked = checkDraft(poll.form, poll.slotIds, input.draft);
+    if (!checked.ok) {
+      const message = checked.errors.join(" / ");
+      setMissingCheck(true);
+      // Unanswered candidates alone are pointed out next to the submit button instead.
+      if (checked.errors.some((m) => m !== requiredMessage(primaryField(poll.form))))
+        setError(message);
       return { saved: false, message };
     }
     saving.current = true;
     setPending(true);
     try {
-      const body = { ...form, pollRevision: poll.revision };
+      const body = {
+        name: input.name,
+        comment: input.comment,
+        values: checked.values,
+        pollRevision: poll.revision,
+      };
       if (editing) {
-        const next = await api<PublicPoll>(
+        const saved = await api<SavedResponse>(
           `/api/polls/${id}/responses/${editing.id}`,
           "PATCH",
           { ...body, revision: editing.revision },
           editing.key,
         );
-        setPoll(next);
-        setEditing({ ...editing, revision: editing.revision + 1 });
+        applySaved(saved, editing.key);
         const message = "回答を更新しました。";
-        setMissingCheck(false);
         setSuccess(message);
-        return { saved: true, message, response: savedFields(next, editing.id) };
+        return { saved: true, message, poll: saved.poll, responseId: saved.responseId };
       }
       if (!request.current)
         request.current = { editKey: secret(), idempotencyKey: crypto.randomUUID() };
       if (!snapshot.current) snapshot.current = { ...body, ...request.current };
-      const r = await api<{ poll: PublicPoll; responseId: string }>(
+      const saved = await api<SavedResponse>(
         `/api/polls/${id}/responses`,
         "POST",
         snapshot.current,
       );
-      setPoll(r.poll);
-      saveKey(`awaseru-edit-${id}-${r.responseId}`, request.current.editKey);
-      const saved = r.poll.responses.find((v) => v.id === r.responseId)!;
-      setName(saved.name);
-      setComment(saved.comment);
-      setAnswers(saved.answers);
+      saveKey(`awaseru-edit-${id}-${saved.responseId}`, request.current.editKey);
+      applySaved(saved, request.current.editKey);
+      location.hash = `response=${saved.responseId}&edit=${request.current.editKey}`;
       snapshot.current = null;
-      setEditing({ id: r.responseId, key: request.current.editKey, revision: saved.revision });
-      location.hash = `response=${r.responseId}&edit=${request.current.editKey}`;
       const message = "回答しました。";
-      setMissingCheck(false);
       setSuccess(message);
-      return { saved: true, message, response: savedFields(r.poll, r.responseId) };
+      return { saved: true, message, poll: saved.poll, responseId: saved.responseId };
     } catch (e) {
-      if (
-        (e as { status?: number; code?: string }).status === 422 ||
-        (e as { code?: string }).code === "state_changed"
-      ) {
+      const { status, code } = e as Status;
+      if (status === 422 || code === "state_changed") {
         snapshot.current = null;
         request.current = null;
       }
-      const message =
+      let message =
         (e as Error).message +
         (snapshot.current ? " 再度送信すると、前回の送信内容で保存結果を確認します。" : "");
+      if (code === "state_changed") {
+        // Show the current slots; answers on kept slots stay, new slots are unanswered.
+        try {
+          const latest = await api<PublicPoll>(`/api/polls/${id}`);
+          applyPoll(latest);
+          message += ` 最新の候補を読み込みました（revision ${latest.revision}）。入力は保持しています。`;
+        } catch {
+          /* The message above already asks for a reload. */
+        }
+      }
       setError(message);
       return { saved: false, message };
     } finally {
@@ -353,13 +498,74 @@ export default function PollPage({ id }: Props) {
     }
   }
   saveRef.current = saveAnswer;
+  // --- Organizer: slot editor (R22) ---
+  const [slotEditor, setSlotEditor] = useState<Candidate[] | null>(null),
+    [slotPending, setSlotPending] = useState(false),
+    [slotError, setSlotError] = useState(""),
+    [removalArmed, setRemovalArmed] = useState("");
+  const organizerPoll =
+    canManage && poll?.id === id && organizer?.source === poll ? organizer.poll : null;
+  const slotBody = poll && slotEditor ? slotRequest(poll, slotEditor) : null;
+  const removedWithAnswers =
+    poll && slotBody
+      ? removedSlotIds(poll, slotBody).filter((slotId) => {
+          const index = poll.slotIds.indexOf(slotId);
+          return poll.responses.some((response) => response.answers[index]);
+        })
+      : [];
+  const signature = removedWithAnswers.length ? JSON.stringify([poll?.revision, slotBody]) : "";
+  const pendingRemoval = !!signature && removalArmed === signature;
+
+  async function saveSlots() {
+    if (!poll || !slotBody || slotPending) return;
+    setSlotError("");
+    if (!slotBody.length) {
+      setSlotError("候補日時を1つ以上入力してください。");
+      return;
+    }
+    if (signature && !pendingRemoval) {
+      setRemovalArmed(signature);
+      return;
+    }
+    setRemovalArmed("");
+    setSlotPending(true);
+    try {
+      await api<PublicPoll>(
+        isOwner ? `/api/create/polls/${id}/slots` : `/api/polls/${id}/slots`,
+        "PUT",
+        { slots: slotBody, revision: poll.revision },
+        isOwner ? undefined : admin,
+      );
+      // The mutation response holds organizer-only values; reload the shared view separately.
+      applyPoll(await api<PublicPoll>(`/api/polls/${id}`));
+      setSlotEditor(null);
+      setAdminMessage("候補を更新しました。追加した候補は、回答済みの人も「未回答」になります。");
+    } catch (e) {
+      const { code } = e as Status;
+      let message = (e as Error).message;
+      if (code === "state_changed") {
+        try {
+          const latest = await api<PublicPoll>(`/api/polls/${id}`);
+          applyPoll(latest);
+          message += sameSlots(latest, slotBody)
+            ? " 最新の候補を読み込みました。この変更は反映済みです。"
+            : " 最新の候補を読み込みました。変更はまだ反映されていません。内容を確認して、もう一度保存してください。";
+        } catch {
+          /* Keep the editor input; the message asks for a reload. */
+        }
+      }
+      setSlotError(message);
+    } finally {
+      setSlotPending(false);
+    }
+  }
   async function state(status: string) {
     if (!poll) return;
     setPending(true);
     setAdminError("");
     setAdminMessage("");
     try {
-      setPoll(
+      applyPoll(
         await api<PublicPoll>(
           isOwner ? `/api/create/polls/${id}/state` : `/api/polls/${id}/state`,
           "PATCH",
@@ -395,7 +601,7 @@ export default function PollPage({ id }: Props) {
     setArmed(action);
     armTimer.current = setTimeout(() => setArmed(null), 4000);
   }
-  if (!poll)
+  if (!poll || poll.id !== id)
     return (
       <main className="poll-page">
         <h1>{error ? "日程調整を開けませんでした" : "読み込んでいます…"}</h1>
@@ -413,13 +619,16 @@ export default function PollPage({ id }: Props) {
     calendarAccess.requestedAdmin === admin
       ? calendarAccess.links
       : null;
-  const unanswered = answers.filter((v) => !v).length;
+  const slotViews = poll.slots.map((start, i) => ({
+    id: poll.slotIds[i]!,
+    start,
+    ...(poll.slotEnds?.[i] ? { end: poll.slotEnds[i] } : {}),
+  }));
+  const unanswered = missingCount(poll.form, poll.slotIds, draft);
   const showMissing = missingCheck && unanswered > 0;
-  const share = `${origin}/p/${id}`,
-    best = Math.max(
-      0,
-      ...poll.slots.map((_, i) => poll.responses.filter((r) => r.answers[i] === "yes").length),
-    );
+  const share = `${origin}/p/${id}`;
+  const canEditSlots = poll.status === "open" || poll.status === "closed";
+  const results = organizerPoll ?? poll;
   return (
     <main className="poll-page">
       <div className="poll-title">
@@ -490,86 +699,25 @@ export default function PollPage({ id }: Props) {
       <section className="results">
         <div className="section-heading">
           <h2>
-            みんなの回答 <span className="count">{poll.responses.length}人</span>
+            みんなの回答 <span className="count">{results.responses.length}人</span>
           </h2>
+          {organizerPoll && hasOrganizerFields(poll.form) && (
+            <span className="scope-note">主催者のみの項目を含めて表示しています</span>
+          )}
         </div>
-        <div
-          className="table-scroll"
-          role="region"
-          aria-label="候補日時ごとの回答一覧"
-          tabIndex={0}
-        >
-          <table>
-            <thead>
-              <tr>
-                <th scope="col">参加者</th>
-                {poll.slots.map((s) => (
-                  <th key={s} scope="col">
-                    {dateLabel(s, poll.slotEnds?.[poll.slots.indexOf(s)])}
-                  </th>
-                ))}
-              </tr>
-            </thead>
-            <tbody>
-              <tr className="totals">
-                <th scope="row">参加できる</th>
-                {poll.slots.map((s, i) => {
-                  const yes = poll.responses.filter((r) => r.answers[i] === "yes").length;
-                  return (
-                    <td key={s}>
-                      <strong>{yes}</strong>
-                      <small>人</small>
-                      {yes > 0 && yes === best && <span className="best">最多</span>}
-                      <div className="sub-count">
-                        △ {poll.responses.filter((r) => r.answers[i] === "maybe").length}　×{" "}
-                        {poll.responses.filter((r) => r.answers[i] === "no").length}
-                      </div>
-                    </td>
-                  );
-                })}
-              </tr>
-              {poll.responses.map((r) => {
-                // Only rows this browser holds an edit key for offer editing.
-                const key = readKey(`awaseru-edit-${id}-${r.id}`);
-                return (
-                  <tr key={r.id}>
-                    <th scope="row">
-                      <span>{r.name}</span>
-                      {r.comment && <small className="comment">{r.comment}</small>}
-                      {key && (
-                        <button
-                          type="button"
-                          className="edit-link"
-                          onClick={() => {
-                            setEditing({ id: r.id, key, revision: r.revision });
-                            setName(r.name);
-                            setComment(r.comment);
-                            setAnswers(r.answers);
-                            setSuccess("");
-                            setAssistNotice("");
-                            document
-                              .getElementById("answer-heading")
-                              ?.scrollIntoView({ behavior: scrollBehavior() });
-                          }}
-                        >
-                          回答を編集
-                        </button>
-                      )}
-                    </th>
-                    {r.answers.map((a, i) => (
-                      <td className={`answer ${a}`} key={i}>
-                        <AnswerMark value={a} />
-                        <span className="visually-hidden">
-                          {answerNames[a as keyof typeof answerNames]}
-                        </span>
-                      </td>
-                    ))}
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <AnswerResults
+          poll={results}
+          organizerView={!!organizerPoll}
+          editKey={(rid) => readKey(`awaseru-edit-${id}-${rid}`)}
+          onEdit={(r, key) => {
+            void openOwn(r.id, key).then((ok) => {
+              if (ok)
+                document
+                  .getElementById("answer-heading")
+                  ?.scrollIntoView({ behavior: scrollBehavior() });
+            });
+          }}
+        />
       </section>
       <Notice error={error} />
       <div className={canManage ? "bottom-grid" : "bottom-grid solo"}>
@@ -618,12 +766,12 @@ export default function PollPage({ id }: Props) {
                   onChange={(e) => setName(e.target.value)}
                 />
               </label>
-              <AnswerPicker
-                slots={poll.slots}
-                slotEnds={poll.slotEnds}
-                answers={answers}
+              <AnswerFields
+                form={poll.form}
+                slots={slotViews}
+                draft={draft}
                 onChange={(update) => {
-                  setAnswers(update);
+                  setDraft(update);
                   setSuccess("");
                 }}
                 showMissing={showMissing}
@@ -640,7 +788,10 @@ export default function PollPage({ id }: Props) {
                   />
                 </label>
               </details>
-              <Visibility />
+              <Visibility
+                publicLabels={fieldLabels(poll.form, "public")}
+                organizerLabels={fieldLabels(poll.form, "organizer")}
+              />
               {showMissing && (
                 <p className="notice error answer-missing" role="alert">
                   未回答が{unanswered}件あります。
@@ -651,9 +802,9 @@ export default function PollPage({ id }: Props) {
                       const first = document.querySelector<HTMLElement>(
                         ".answer-form [data-missing]",
                       );
-                      const target = first?.matches("button")
+                      const target = first?.matches("button, input, select, textarea")
                         ? first
-                        : first?.querySelector<HTMLElement>("button");
+                        : first?.querySelector<HTMLElement>("button, input, select, textarea");
                       target?.focus({ preventScroll: true });
                       first?.scrollIntoView({ behavior: scrollBehavior(), block: "center" });
                     }}
@@ -662,8 +813,14 @@ export default function PollPage({ id }: Props) {
                   </button>
                 </p>
               )}
-              <button className="primary full" disabled={pending}>
-                {pending ? "保存しています…" : editing ? "回答を更新する" : "回答を送信する"}
+              <button className="primary full" disabled={pending || loadingOwn}>
+                {loadingOwn
+                  ? "回答を読み込んでいます…"
+                  : pending
+                    ? "保存しています…"
+                    : editing
+                      ? "回答を更新する"
+                      : "回答を送信する"}
               </button>
               <p
                 ref={successRef}
@@ -699,9 +856,9 @@ export default function PollPage({ id }: Props) {
                 }}
               >
                 <option value="">候補から選択</option>
-                {poll.slots.map((s) => (
-                  <option key={s} value={s}>
-                    {dateLabel(s, poll.slotEnds?.[poll.slots.indexOf(s)])}
+                {poll.slots.map((s, i) => (
+                  <option key={poll.slotIds[i]} value={s}>
+                    {dateLabel(s, poll.slotEnds?.[i])}
                   </option>
                 ))}
               </select>
@@ -735,6 +892,28 @@ export default function PollPage({ id }: Props) {
                 受付再開
               </button>
             )}
+            {canEditSlots && (
+              <button
+                type="button"
+                className="secondary full"
+                disabled={pending || slotPending}
+                aria-expanded={!!slotEditor}
+                aria-controls="slot-editor"
+                onClick={() => {
+                  setSlotError("");
+                  setRemovalArmed("");
+                  setSlotEditor(slotEditor ? null : pickerCandidates(poll));
+                  if (!slotEditor)
+                    setTimeout(() =>
+                      document
+                        .getElementById("slot-editor")
+                        ?.scrollIntoView({ behavior: scrollBehavior() }),
+                    );
+                }}
+              >
+                {slotEditor ? "候補の編集を閉じる" : "候補を編集"}
+              </button>
+            )}
             <p className="visually-hidden" role="status">
               {armed ? "4秒以内にもう一度押すと実行します。" : ""}
             </p>
@@ -745,6 +924,49 @@ export default function PollPage({ id }: Props) {
           </aside>
         )}
       </div>
+      {canManage && canEditSlots && slotEditor && (
+        <section className="slot-editor" id="slot-editor" aria-labelledby="slot-editor-heading">
+          <h2 id="slot-editor-heading">候補を編集</h2>
+          <CandidatePicker
+            value={slotEditor}
+            onChange={(value) => {
+              setRemovalArmed("");
+              setSlotEditor(value);
+            }}
+            disabled={slotPending}
+            startOnly={!poll.slotEnds}
+          />
+          {pendingRemoval && (
+            <p className="notice error" role="alert">
+              回答がある候補を{removedWithAnswers.length}
+              件削除します。削除した候補の回答は集計から外れます。
+            </p>
+          )}
+          <Notice error={slotError} />
+          <div className="slot-editor-actions">
+            <button
+              type="button"
+              className="secondary"
+              disabled={slotPending}
+              onClick={() => {
+                setSlotEditor(null);
+                setRemovalArmed("");
+                setSlotError("");
+              }}
+            >
+              キャンセル
+            </button>
+            <button
+              type="button"
+              className="primary"
+              disabled={slotPending}
+              onClick={() => void saveSlots()}
+            >
+              {slotPending ? "保存しています…" : pendingRemoval ? "削除して保存" : "候補を保存"}
+            </button>
+          </div>
+        </section>
+      )}
     </main>
   );
 }

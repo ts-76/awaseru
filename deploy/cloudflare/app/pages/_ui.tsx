@@ -194,7 +194,18 @@ export function Notice({ error }: { error: string }) {
   ) : null;
 }
 
-export function Visibility() {
+/**
+ * The disclosure shown before creating and answering (R3, R20): what anyone with
+ * the link reads and, for forms with organizer-only fields, what only the
+ * organizer reads, as item–value pairs.
+ */
+export function Visibility({
+  publicLabels = [],
+  organizerLabels = [],
+}: {
+  publicLabels?: string[];
+  organizerLabels?: string[];
+}) {
   return (
     <dl className="visibility">
       <div>
@@ -203,8 +214,14 @@ export function Visibility() {
       </div>
       <div>
         <dt>公開される情報</dt>
-        <dd>説明・名前・回答・コメント</dd>
+        <dd>{["説明・名前・回答・コメント", ...publicLabels].join("・")}</dd>
       </div>
+      {organizerLabels.length > 0 && (
+        <div>
+          <dt>主催者のみ</dt>
+          <dd>{organizerLabels.join("・")}</dd>
+        </div>
+      )}
     </dl>
   );
 }

@@ -16,14 +16,17 @@ export function monthDays(month: string) {
     ...Array.from({ length: count }, (_, i) => `${month}-${String(i + 1).padStart(2, "0")}`),
   ] as (string | null)[];
 }
-export function addCandidates(value: Candidate[], dates: string[], start: string, end: string) {
+export function addCandidates(value: Candidate[], dates: string[], start: string, end?: string) {
   if (
     !dates.length ||
     !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(start) ||
-    !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(end) ||
-    end <= start
+    (end !== undefined && (!TIME.test(end) || end <= start))
   )
-    throw new Error("日付と開始・終了時刻を確認してください。");
+    throw new Error(
+      end === undefined
+        ? "日付と開始時刻を確認してください。"
+        : "日付と開始・終了時刻を確認してください。",
+    );
   if (
     dates.some((date) => {
       if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return true;
@@ -34,7 +37,7 @@ export function addCandidates(value: Candidate[], dates: string[], start: string
     throw new Error("日付を確認してください。");
   const added = [...new Set(dates)]
     .sort()
-    .map((date) => ({ start: `${date}T${start}`, end: `${date}T${end}` }))
+    .map((date) => ({ start: `${date}T${start}`, end: `${date}T${end ?? start}` }))
     .filter((v) => !value.some((p) => p.start === v.start));
   if (value.length + added.length > MAX_SLOTS)
     throw new Error(`候補は${MAX_SLOTS}件までです。選択する日付を減らしてください。`);
@@ -48,13 +51,16 @@ export function dayLabel(date: string) {
   return `${Number(date.slice(5, 7))}月${Number(date.slice(8, 10))}日(${WEEKDAYS[weekday]})`;
 }
 /** Change one candidate's times on its own date; keeps every candidate's start unique. */
-export function updateCandidate(value: Candidate[], index: number, start: string, end: string) {
+export function updateCandidate(value: Candidate[], index: number, start: string, end?: string) {
   const current = value[index];
   if (!current) throw new Error("候補が見つかりません。");
-  if (!TIME.test(start) || !TIME.test(end)) throw new Error("開始・終了の時刻を入力してください。");
-  if (end <= start) throw new Error("終了は開始より後の時刻にしてください。");
+  if (!TIME.test(start) || (end !== undefined && !TIME.test(end)))
+    throw new Error(
+      end === undefined ? "開始時刻を入力してください。" : "開始・終了の時刻を入力してください。",
+    );
+  if (end !== undefined && end <= start) throw new Error("終了は開始より後の時刻にしてください。");
   const date = current.start.slice(0, 10);
-  const next = { start: `${date}T${start}`, end: `${date}T${end}` };
+  const next = { start: `${date}T${start}`, end: `${date}T${end ?? start}` };
   if (value.some((p, j) => j !== index && p.start === next.start))
     throw new Error("同じ開始日時の候補がすでにあります。");
   return value.map((p, j) => (j === index ? next : p));
@@ -86,10 +92,12 @@ export function CandidatePicker({
   value,
   onChange,
   disabled = false,
+  startOnly = false,
 }: {
   value: Candidate[];
   onChange: (v: Candidate[]) => void;
   disabled?: boolean;
+  startOnly?: boolean;
 }) {
   const today = jstToday();
   const [month, setMonth] = useState(today.slice(0, 7)),
@@ -199,11 +207,11 @@ export function CandidatePicker({
                     type="button"
                     className="time-chip"
                     key={c.start}
-                    aria-label={`${dayLabel(date)} ${c.start}〜${c.end} の候補を変更`}
+                    aria-label={`${dayLabel(date)} ${c.start}${startOnly ? "" : `〜${c.end}`} の候補を変更`}
                     onClick={(e) => openEditor(c.index, e.currentTarget)}
                   >
                     {c.start}
-                    <span className="time-chip-end">–{c.end}</span>
+                    {!startOnly && <span className="time-chip-end">–{c.end}</span>}
                   </button>
                 ))}
               </div>
@@ -228,16 +236,20 @@ export function CandidatePicker({
           ))}
         </div>
       )}
-      <div className="calendar-times">
+      <div className={startOnly ? "calendar-times start-only" : "calendar-times"}>
         <label>
           開始
           <input type="time" value={start} onChange={(e) => setStart(e.target.value)} />
         </label>
-        <span aria-hidden="true">〜</span>
-        <label>
-          終了
-          <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
-        </label>
+        {!startOnly && (
+          <>
+            <span aria-hidden="true">〜</span>
+            <label>
+              終了
+              <input type="time" value={end} onChange={(e) => setEnd(e.target.value)} />
+            </label>
+          </>
+        )}
       </div>
       <button
         type="button"
@@ -247,7 +259,7 @@ export function CandidatePicker({
           setError("");
           setMessage("");
           try {
-            const result = addCandidates(value, dates, start, end);
+            const result = addCandidates(value, dates, start, startOnly ? undefined : end);
             onChange(result.items);
             setMessage(
               `${result.count}件追加しました。${dates.length > result.count ? `重複${dates.length - result.count}件を除きました。` : ""}`,
@@ -283,7 +295,9 @@ export function CandidatePicker({
                   // React bubbles portal events through the component tree; keep it from the create form.
                   e.stopPropagation();
                   try {
-                    onChange(updateCandidate(value, editing, editStart, editEnd));
+                    onChange(
+                      updateCandidate(value, editing, editStart, startOnly ? undefined : editEnd),
+                    );
                     setMessage("候補の時刻を変更しました。");
                     closeEditor();
                   } catch (err) {
@@ -294,7 +308,7 @@ export function CandidatePicker({
                 <h2 id="time-dialog-heading">
                   {dayLabel(value[editing].start.slice(0, 10))}の候補
                 </h2>
-                <div className="calendar-times">
+                <div className={startOnly ? "calendar-times start-only" : "calendar-times"}>
                   <label>
                     開始
                     <input
@@ -307,19 +321,23 @@ export function CandidatePicker({
                       }}
                     />
                   </label>
-                  <span aria-hidden="true">〜</span>
-                  <label>
-                    終了
-                    <input
-                      type="time"
-                      required
-                      value={editEnd}
-                      onChange={(e) => {
-                        setEditEnd(e.target.value);
-                        setEditError("");
-                      }}
-                    />
-                  </label>
+                  {!startOnly && (
+                    <>
+                      <span aria-hidden="true">〜</span>
+                      <label>
+                        終了
+                        <input
+                          type="time"
+                          required
+                          value={editEnd}
+                          onChange={(e) => {
+                            setEditEnd(e.target.value);
+                            setEditError("");
+                          }}
+                        />
+                      </label>
+                    </>
+                  )}
                 </div>
                 <Notice error={editError} />
                 <div className="dialog-actions time-dialog-actions">

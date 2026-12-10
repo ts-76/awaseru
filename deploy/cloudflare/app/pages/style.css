@@ -1282,6 +1282,9 @@ tbody td.answer .answer-mark {
   gap: 12px;
   margin: 24px 0 16px;
 }
+.calendar-times.start-only {
+  grid-template-columns: minmax(0, 1fr);
+}
 .calendar-times label {
   font-size: 14px;
   font-weight: 600;
@@ -2094,5 +2097,173 @@ button.primary:disabled {
   .answer-chip.maybe,
   .answer-chip.no {
     border-color: currentColor;
+  }
+}
+
+/* Answer form definitions (R17): sections, single fields and per-slot custom choices. */
+.answer-fields .form-section {
+  margin: 24px 0;
+}
+.answer-fields .form-section > h3 {
+  margin: 0 0 4px;
+  font-size: 16px;
+}
+.form-section-description,
+.form-text,
+.field-help {
+  margin: 0 0 12px;
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--text-muted);
+}
+.field .field-help {
+  margin: 6px 0 0;
+}
+.form-field {
+  margin: 0 0 24px;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.form-field legend {
+  padding: 0;
+  margin-bottom: 9px;
+  font-size: 14px;
+  font-weight: 600;
+}
+.option-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.option {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 14px;
+  font-weight: 400;
+}
+.option input {
+  min-height: 0;
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  accent-color: var(--main);
+}
+.number-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.number-input input {
+  max-width: 160px;
+  margin-top: 9px;
+}
+.number-input .field-unit {
+  margin: 9px 0 0;
+}
+.choices.text-choices {
+  flex-wrap: wrap;
+  width: fit-content;
+  max-width: 100%;
+}
+.choices.text-choices button {
+  width: auto;
+  min-width: 48px;
+  padding: 0 12px;
+  font-size: 14px;
+  white-space: nowrap;
+}
+.custom-choice-row {
+  flex-wrap: wrap;
+}
+.custom-choice-row select {
+  min-width: 140px;
+}
+.scope-badge {
+  display: inline-block;
+  margin-left: 8px;
+  padding: 1px 6px;
+  border-radius: var(--radius-badge);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  vertical-align: 1px;
+}
+[data-missing] > legend,
+label.field[data-missing] > span:first-child {
+  color: var(--danger);
+}
+td.answer.unanswered {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+td.answer.custom {
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.scope-note {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.field-results {
+  margin-top: 28px;
+}
+.field-results h3 {
+  margin: 0 0 12px;
+  font-size: 16px;
+}
+.field-summaries {
+  margin: 0 0 16px;
+  font-size: 14px;
+}
+.field-summaries > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 16px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--hairline);
+}
+.field-summaries dt {
+  font-weight: 600;
+}
+.field-summaries dd {
+  margin: 0;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.field-table td {
+  white-space: pre-wrap;
+  font-size: 13px;
+}
+.slot-editor {
+  margin-top: 40px;
+  padding: 28px;
+  background: var(--panel);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-card);
+}
+.slot-editor-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 12px;
+  margin-top: 16px;
+}
+@media (max-width: 800px) {
+  .slot-editor {
+    margin-top: 28px;
+    padding: 22px 18px;
+  }
+  .slot-editor-actions > button {
+    flex: 1 1 140px;
+  }
+  .number-input input,
+  .option {
+    font-size: 16px;
   }
 }
