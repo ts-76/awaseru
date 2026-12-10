@@ -336,7 +336,8 @@ legend {
   color: var(--success);
 }
 .poll-page {
-  max-width: 1148px;
+  width: calc(100% - 72px);
+  max-width: 1200px;
   margin: 48px auto 70px;
 }
 .poll-title {
@@ -651,8 +652,10 @@ tbody td.answer .answer-mark {
   min-height: 44px;
 }
 .answer-form {
-  max-width: 840px;
   margin-bottom: 40px;
+}
+.answer-details {
+  max-width: 784px;
 }
 #answer-heading {
   scroll-margin-top: 100px;
@@ -883,12 +886,6 @@ tbody td.answer .answer-mark {
     background: var(--main-tint);
   }
 }
-@media (max-width: 1200px) {
-  .poll-page {
-    margin-left: 36px;
-    margin-right: 36px;
-  }
-}
 @media (max-width: 800px) {
   .site-header {
     min-height: 64px;
@@ -974,6 +971,7 @@ tbody td.answer .answer-mark {
     font-size: 14px;
   }
   .poll-page {
+    width: auto;
     margin: 24px 16px 40px;
   }
   .poll-title {
