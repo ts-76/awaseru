@@ -33,6 +33,14 @@ describe("回答カレンダー", () => {
     expect(rows).toHaveLength(2);
     expect(rows[0]).toEqual({ kind: "month", month: "2026-12" });
   });
+  it("日本時間の日付で並べ、UTCでは前日になる早朝の候補もその日に置く", () => {
+    // 00:30 JST on 12/15 is 12/14 15:30 UTC; 23:30 JST on 12/14 stays on 12/14.
+    const rows = answerCalendar([at("2026-12-14", "23:30"), at("2026-12-15", "00:30")]);
+    const week = rows[1] as Extract<(typeof rows)[number], { kind: "week" }>;
+    expect(week.days.find((d) => d.date === "2026-12-14")?.slots).toEqual([0]);
+    expect(week.days.find((d) => d.date === "2026-12-15")?.slots).toEqual([1]);
+    expect(distinctDates([at("2026-12-14", "23:30"), at("2026-12-15", "00:30")])).toBe(2);
+  });
   it("隣り合う週には空き行を入れない", () => {
     const rows = answerCalendar([at("2026-12-14"), at("2026-12-21")]);
     expect(rows.map((r) => r.kind)).toEqual(["month", "week", "week"]);
