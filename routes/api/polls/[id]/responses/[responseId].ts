@@ -1,7 +1,9 @@
 import { defineHandler } from "void";
 import { execute, bearer } from "../../../../../server/http";
 export const PATCH = defineHandler((c) =>
-  execute(c, async (s) =>
-    s.update(c.req.param("id")!, c.req.param("responseId")!, await c.req.json(), bearer(c)),
-  ),
+  execute(c, async (s) => {
+    const input = await c.req.json();
+    const saved = await s.update(c.req.param("id")!, c.req.param("responseId")!, input, bearer(c));
+    return Object.hasOwn(input, "answers") ? saved.poll : saved;
+  }),
 );
