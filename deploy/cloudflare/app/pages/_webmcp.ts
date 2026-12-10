@@ -1,8 +1,14 @@
 import type { PublicPoll } from "../server/service";
 import { MAX_SLOTS } from "../server/limits";
 import {
+  computeAll,
+  computedEntries,
+  computedLabel,
+  computedScopes,
+  computedElements,
   evaluateVisibility,
   fieldValueSchema,
+  optionPrice,
   hasValue,
   primaryFieldId,
   type Field,
@@ -100,9 +106,40 @@ function publicFields(
       e[1].visibility === "public" && e[1].type !== "perSlot.choice",
   );
 }
-/** Whether the definition has fields only the organizer and the respondent may read. */
+/**
+ * Whether the definition has fields or computed values only the organizer and
+ * the respondent may read (a computed value is organizer-only only when it
+ * depends on an organizer-only field, so the second check is a safeguard).
+ */
 export function hasOrganizerFields(form: FormDefinition) {
-  return organizerFieldIds(form).length > 0;
+  return (
+    organizerFieldIds(form).length > 0 ||
+    [...computedScopes(form).values()].some((scope) => scope !== "public")
+  );
+}
+/** Public computed values, live from the public part of the draft (R23, R16). */
+function publicComputed(poll: PublicPoll, draft: Draft) {
+  const form = poll.form;
+  const scopes = computedScopes(form);
+  const outcomes = computeAll(form, poll.slotIds, draftValues(form, publicDraft(form, draft)));
+  const displays = computedElements(form);
+  return computedEntries(form).flatMap(([id]) => {
+    if (scopes.get(id) !== "public") return [];
+    const outcome = outcomes.get(id);
+    if (!outcome) return [];
+    const props = form.ui.elements[displays.get(id) ?? ""]?.props as { unit?: string } | undefined;
+    return [
+      {
+        id,
+        label: computedLabel(form, id),
+        ...(props?.unit ? { unit: props.unit } : {}),
+        result:
+          outcome.status === "ok"
+            ? { status: "ok", value: outcome.value }
+            : { status: outcome.status },
+      },
+    ];
+  });
 }
 function optionLabels(form: FormDefinition) {
   const showMarks = usesMarkPicker(form);
@@ -129,14 +166,24 @@ function publicInput(poll: PublicPoll, draft: Draft) {
     ),
   );
 }
-function describeField(id: string, field: Exclude<Field, { type: "perSlot.choice" }>) {
+function describeField(
+  form: FormDefinition,
+  id: string,
+  field: Exclude<Field, { type: "perSlot.choice" }>,
+) {
+  const priced = (value: string) => {
+    const price = optionPrice(form, id, value);
+    return price === undefined ? {} : { price, currency: "JPY" };
+  };
   return {
     id,
     label: field.label,
     ...(field.help ? { help: field.help } : {}),
     type: field.type,
     required: field.required,
-    ...("options" in field ? { options: field.options.map((o) => ({ ...o })) } : {}),
+    ...("options" in field
+      ? { options: field.options.map((o) => ({ ...o, ...priced(o.value) })) }
+      : {}),
     ...(field.type === "multiChoice"
       ? {
           minSelected: field.minSelected ?? 1,
@@ -197,9 +244,11 @@ export function answerContext(
       };
     }),
     fields: publicFields(poll.form).map(([id, field]) => ({
-      ...describeField(id, field),
+      ...describeField(poll.form, id, field),
       shown: shown.get(id) ?? false,
     })),
+    /** Results computed from the public input; organizer-only calculations are never listed. */
+    ...(poll.form.version === 2 ? { computed: publicComputed(poll, form.draft) } : {}),
     submitOnScreenOnly: hasOrganizerFields(poll.form),
     form: {
       mode: form.mode,
@@ -449,5 +498,17 @@ export function agentResponse(poll: PublicPoll, responseId: string) {
         Object.hasOwn(r.values, id) ? [[id, r.values[id]]] : [],
       ),
     ),
+    ...(r.computed
+      ? {
+          // Only public calculations, even if a view carried more.
+          computed: Object.fromEntries(
+            [...computedScopes(poll.form)].flatMap(([id, scope]) =>
+              scope === "public" && r.computed && Object.hasOwn(r.computed, id)
+                ? [[id, r.computed[id]]]
+                : [],
+            ),
+          ),
+        }
+      : {}),
   };
 }

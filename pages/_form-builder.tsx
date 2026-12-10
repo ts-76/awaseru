@@ -3,6 +3,7 @@ import {
   FORM_TEMPLATES,
   MAX_EXTRA_FIELDS,
   aiFormPrompt,
+  scopeLabels,
   validateForm,
   type Condition,
   type ConditionOperator,
@@ -61,6 +62,8 @@ type Source =
       text: string;
       /** Builder model the JSON came from and its text; unchanged text returns to it. */
       origin?: { model: BuilderModel; text: string };
+      /** Text of a template opened directly as JSON (version 2), to know whether it was edited. */
+      baseline?: string;
     };
 
 export type Evaluated =
@@ -108,6 +111,19 @@ export function choiceOf(evaluated: Evaluated): FormChoice {
     form: isStandardForm(evaluated.form) ? undefined : (evaluated.raw as FormDefinition),
     checked: evaluated.form,
   };
+}
+
+/** Templates the builder cannot show (version 2 with computed values) open as JSON. */
+export function templateSource(id: string): { source: Source; applied: string } {
+  const template = FORM_TEMPLATES.find((t) => t.id === id)!;
+  if (template.form.version === 1) {
+    const model = templateModel(id);
+    return { source: { mode: "builder", model }, applied: canonical(fromModel(model)) };
+  }
+  const checked = validateForm(template.form);
+  if (!checked.ok) throw new Error(`template ${id} is invalid`);
+  const text = pretty(template.form);
+  return { source: { mode: "json", text, baseline: text }, applied: canonical(checked.form) };
 }
 
 function templateModel(id: string): BuilderModel {
@@ -159,7 +175,7 @@ export function FormBuilder({
 
   const dirty =
     source.mode === "json"
-      ? source.text !== (source.origin?.text ?? "") ||
+      ? source.text !== (source.origin?.text ?? source.baseline ?? "") ||
         (evaluated.kind === "valid" && canonical(evaluated.form) !== applied)
       : canonical(fromModel(source.model)) !== applied;
 
@@ -168,9 +184,9 @@ export function FormBuilder({
       setReplaceSource(source);
       return;
     }
-    const model = templateModel(template);
-    setSource({ mode: "builder", model });
-    setApplied(canonical(fromModel(model)));
+    const next = templateSource(template);
+    setSource(next.source);
+    setApplied(next.applied);
     setReplaceSource(null);
     setSwitchError("");
   }
@@ -310,6 +326,7 @@ export function FormBuilder({
 
 function AiPromptCopy() {
   const [request, setRequest] = useState("");
+  const [computed, setComputed] = useState(false);
   const [status, setStatus] = useState("");
   const [fallback, setFallback] = useState("");
   return (
@@ -325,11 +342,15 @@ function AiPromptCopy() {
           onChange={(e) => setRequest(e.target.value)}
         />
       </label>
+      <label className="option">
+        <input type="checkbox" checked={computed} onChange={(e) => setComputed(e.target.checked)} />
+        合計金額などの計算項目を使う（version 2。JSONでだけ編集できます）
+      </label>
       <button
         type="button"
         className="secondary"
         onClick={async () => {
-          const text = aiFormPrompt(request);
+          const text = aiFormPrompt(request, { computed });
           try {
             await navigator.clipboard.writeText(text);
             setFallback("");
@@ -1277,11 +1298,7 @@ function FormPreview({
     setCheck(null);
   }, [form, slots]);
   const labels = (visibility: "public" | "organizer") =>
-    form
-      ? Object.values(form.fields)
-          .filter((f) => f.visibility === visibility && f.type !== "perSlot.choice")
-          .map((f) => f.label)
-      : [];
+    form ? scopeLabels(form, visibility) : [];
   return (
     <section className="form-preview" aria-labelledby="form-preview-heading">
       <h2 id="form-preview-heading">

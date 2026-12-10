@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PublicPoll } from "../server/service";
-import { FORM_TEMPLATES, STANDARD_FORM, type FormDefinition } from "../shared/form";
+import {
+  CURRY_LUNCH_FORM,
+  FORM_TEMPLATES,
+  STANDARD_FORM,
+  type FormDefinition,
+} from "../shared/form";
 import {
   agentResponse,
   answerContext,
@@ -408,5 +413,92 @@ describe("WebMCPのツール登録", () => {
       true,
     );
     expect(registerTool).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("WebMCPと計算項目（R23）", () => {
+  const curryPoll: PublicPoll = {
+    ...poll,
+    form: CURRY_LUNCH_FORM,
+    responses: [
+      {
+        id: "r1",
+        name: "A",
+        comment: "",
+        answers: ["yes", "no", "no"],
+        values: { attendance: { s0: "yes", s1: "no", s2: "no" }, curry: "keema", spice: "5" },
+        computed: { total: { status: "ok", value: "1000" }, per_person: { status: "unavailable" } },
+        revision: 0,
+      },
+    ],
+  };
+  const draft = {
+    attendance: { s0: "yes", s1: "no", s2: "no" },
+    curry: "keema",
+    spice: "5",
+    toppings: ["egg"],
+  };
+  it("確認ツールは価格つきの選択肢と、入力から計算した公開の結果を返す", () => {
+    const context = answerContext(curryPoll, { name: "B", comment: "", draft, mode: "new" }, label);
+    expect(context.fields.find((f) => f.id === "curry")?.options).toContainEqual({
+      value: "keema",
+      label: "キーマカレー",
+      price: 900,
+      currency: "JPY",
+    });
+    expect(context.computed).toEqual([
+      { id: "total", label: "合計", unit: "円", result: { status: "ok", value: "1120" } },
+      { id: "per_person", label: "1人あたり", unit: "円", result: { status: "unavailable" } },
+    ]);
+    expect(context.submitOnScreenOnly).toBe(false);
+    const absent = answerContext(
+      curryPoll,
+      {
+        name: "B",
+        comment: "",
+        draft: { attendance: { s0: "no", s1: "no", s2: "no" } },
+        mode: "new",
+      },
+      label,
+    );
+    expect(absent.computed).toEqual([]);
+    expect(agentResponse(curryPoll, "r1")?.computed).toEqual(curryPoll.responses[0]!.computed);
+  });
+  it("送信前に計算のエラーも画面と同じ規則で止める", () => {
+    const form = JSON.parse(JSON.stringify(CURRY_LUNCH_FORM));
+    form.computed.per_person.expr.args[1] = {
+      op: "subtract",
+      args: [{ field: "party_size" }, { literal: 2 }],
+    };
+    const broken = { ...curryPoll, form };
+    expect(() =>
+      checkAgentSubmit(broken, { name: "B", comment: "", draft: { ...draft, party_size: "2" } }),
+    ).toThrow("「1人あたり」を計算できません");
+    expect(
+      checkAgentSubmit(broken, { name: "B", comment: "", draft: { ...draft, party_size: "4" } }),
+    ).toMatchObject({ party_size: 4 });
+  });
+  it("主催者のみの計算は確認ツール・保存済み回答に出さず、送信は画面に案内する", () => {
+    const form = JSON.parse(JSON.stringify(CURRY_LUNCH_FORM));
+    form.fields.toppings.visibility = "organizer";
+    const privatePoll: PublicPoll = {
+      ...curryPoll,
+      form,
+      responses: [
+        // Even if a view carried a private result, it is not copied.
+        { ...curryPoll.responses[0]!, computed: { total: { status: "ok", value: "SECRET" } } },
+      ],
+    };
+    const context = answerContext(
+      privatePoll,
+      { name: "B", comment: "", draft, mode: "new" },
+      label,
+    );
+    expect(context.computed).toEqual([]);
+    expect(context.submitOnScreenOnly).toBe(true);
+    expect(JSON.stringify(agentResponse(privatePoll, "r1"))).not.toContain("SECRET");
+    expect(() => checkAgentSubmit(privatePoll, { name: "B", comment: "", draft })).toThrow(
+      SUBMIT_ON_SCREEN,
+    );
   });
 });

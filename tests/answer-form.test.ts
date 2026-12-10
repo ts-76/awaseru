@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { FORM_TEMPLATES, STANDARD_FORM } from "../shared/form";
+import { CURRY_LUNCH_FORM, FORM_TEMPLATES, STANDARD_FORM } from "../shared/form";
 import {
   checkDraft,
   draftFromValues,
@@ -53,6 +53,23 @@ describe("回答の入力状態（候補ID）", () => {
       checkDraft(form, ids, { availability: { s0: "no" }, guests: "", dietary: "secret" }),
     ).toEqual({ ok: true, values: { availability: { s0: "no" } } });
     expect(checkDraft(form, ids, { availability: {} }).ok).toBe(false);
+  });
+  it("プレビューの入力チェックも、適用される計算が0除算なら失敗する", () => {
+    const form = structuredClone(CURRY_LUNCH_FORM);
+    form.computed.per_person!.expr = {
+      op: "divide",
+      args: [{ literal: 1 }, { op: "subtract", args: [{ field: "party_size" }, { literal: 2 }] }],
+    };
+    const result = checkDraft(form, ["s0"], {
+      attendance: { s0: "yes" },
+      curry: "keema",
+      spice: "5",
+      party_size: "2",
+    });
+    expect(result).toEqual({
+      ok: false,
+      errors: [expect.stringContaining("0で割る計算になります")],
+    });
   });
   it("公開用の入力から主催者のみの項目を除く", () => {
     const form = template("attendance");
@@ -235,5 +252,102 @@ describe("読み取り専用の集計表示", () => {
     const organizer = show({ ...base, form, responses: [response] }, true);
     expect(organizer).toContain("食事の配慮");
     expect(organizer).toContain("えび");
+  });
+});
+
+describe("計算項目の表示（R23）", () => {
+  const slots = [{ id: "s0", start: "2027-01-05T12:00:00+09:00" }];
+  const render = (draft: Record<string, unknown>) =>
+    renderToStaticMarkup(
+      createElement(AnswerFields, {
+        form: CURRY_LUNCH_FORM,
+        slots,
+        draft,
+        onChange: () => {},
+        showMissing: false,
+      }),
+    );
+  it("入力から合計を計算し、価格つきの選択肢と未計算の状態を表示する", () => {
+    const html = render({
+      attendance: { s0: "yes" },
+      curry: "keema",
+      spice: "5",
+      toppings: ["egg"],
+    });
+    expect(html).toContain("キーマカレー（900円）");
+    expect(html).toContain("温玉（120円）");
+    expect(html).toMatch(
+      /合計<\/span><output[^>]*><strong>1,120<\/strong><span class="field-unit">円/,
+    );
+    expect(html).toContain("入力すると計算します");
+    expect(
+      render({
+        attendance: { s0: "yes" },
+        curry: "keema",
+        spice: "4",
+        toppings: ["egg"],
+        party_size: "2",
+      }),
+    ).toContain("<strong>510</strong>");
+  });
+  it("計算部品だけが表示される位置にあっても、参照元が非表示なら適用外として描画しない", () => {
+    const form = structuredClone(CURRY_LUNCH_FORM);
+    const order = form.ui.elements.order!;
+    order.children = order.children!.filter((id) => id !== "total");
+    form.ui.elements[form.ui.root]!.children!.push("total");
+    const html = renderToStaticMarkup(
+      createElement(AnswerFields, {
+        form,
+        slots,
+        draft: { attendance: { s0: "no" } },
+        onChange: () => {},
+        showMissing: false,
+      }),
+    );
+    expect(html).not.toContain("合計");
+    expect(html).not.toContain("入力すると計算します");
+  });
+  it("欠席なら注文欄も計算も表示しない", () => {
+    const html = render({ attendance: { s0: "no" }, curry: "keema", spice: "5" });
+    expect(html).not.toContain("合計");
+    expect(html).not.toContain("キーマカレー");
+  });
+  it("回答一覧に計算結果の列を出す（共有表示は渡された結果だけ）", () => {
+    const html = renderToStaticMarkup(
+      createElement(AnswerResults, {
+        poll: {
+          id: "p",
+          title: "t",
+          description: "",
+          slots: [slots[0]!.start],
+          slotIds: ["s0"],
+          form: CURRY_LUNCH_FORM,
+          status: "open",
+          selectedSlot: null,
+          revision: 0,
+          createdAt: "2026-12-01T00:00:00Z",
+          responses: [
+            {
+              id: "r1",
+              name: "A",
+              comment: "",
+              answers: ["yes"],
+              values: { attendance: { s0: "yes" }, curry: "keema", spice: "5", toppings: ["egg"] },
+              computed: {
+                total: { status: "ok", value: "1120" },
+                per_person: { status: "unavailable" },
+              },
+              revision: 0,
+            },
+          ],
+        },
+        organizerView: false,
+        editKey: () => "",
+        onEdit: () => {},
+      }),
+    );
+    expect(html).toContain("1,120円");
+    expect(html).toContain("未計算");
+    expect(html).toContain("1人あたり");
   });
 });

@@ -34,7 +34,7 @@ import { GET as ownerOrganizerViewRoute } from "../routes/api/create/polls/[id]/
 import { POST as readOwnRoute } from "../routes/api/polls/[id]/responses/[responseId]/read";
 import { PUT as slotsRoute } from "../routes/api/polls/[id]/slots";
 import { PUT as ownerSlotsRoute } from "../routes/api/create/polls/[id]/slots";
-import { FORM_TEMPLATES } from "../shared/form";
+import { CURRY_LUNCH_FORM, FORM_TEMPLATES } from "../shared/form";
 const config = {
   ACCESS_OWNER_EMAIL: "owner@example.com",
   ACCESS_TEAM_DOMAIN: "fixture.cloudflareaccess.com",
@@ -1285,5 +1285,91 @@ describe("候補の追加・削除の経路ごとの認可（U7）", () => {
     expect(read.access).toBe("public");
     expect(JSON.stringify(read)).not.toContain(hidden);
     expect(read.valuesSchema.properties.availability.required).toEqual([changed.slotIds[1]]);
+  });
+});
+
+describe("計算項目の経路（U10・R23）", () => {
+  const mcp = async (sub: string, name: string, args: Record<string, unknown>) => {
+    const r = await request("/mcp", await signed({ aud: config.ACCESS_MCP_AUD, sub }), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    return (await json(r)).result as { isError?: boolean; content: { text: string }[] };
+  };
+  const submit = (id: string, values: unknown) =>
+    request(`/api/polls/${id}/responses`, undefined, {
+      method: "POST",
+      headers: { Origin: "https://scheduler.example", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "カレー",
+        comment: "",
+        values,
+        pollRevision: 0,
+        editKey: secret(),
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    });
+  const order = {
+    attendance: { s0: "yes" },
+    curry: "keema",
+    spice: "5",
+    toppings: ["egg"],
+    party_size: 2,
+  };
+  it("作成APIで保存した計算定義を共有GET・MCP・送信応答で同じ結果として返し、偽装は422", async () => {
+    const poll = await json(
+      await create(await signed(), {}, { ...body(), form: CURRY_LUNCH_FORM }),
+    );
+    expect(poll.form.version).toBe(2);
+    const forged = await submit(poll.id, { ...order, total: "1" });
+    expect(forged.status).toBe(422);
+    const saved = await submit(poll.id, order);
+    expect(saved.status).toBe(200);
+    const result = {
+      total: { status: "ok", value: "1120" },
+      per_person: { status: "ok", value: "560" },
+    };
+    expect((await json(saved)).ownResponse.computed).toEqual(result);
+    const shared = await json(await request(`/api/polls/${poll.id}`));
+    expect(shared.responses[0].computed).toEqual(result);
+    const viaMcp = JSON.parse((await mcp("other", "get_poll", { id: poll.id })).content[0]!.text);
+    expect(viaMcp.access).toBe("public");
+    expect(viaMcp.responses[0].computed).toEqual(result);
+    // The values schema for MCP has no computed keys.
+    expect(Object.keys(viaMcp.valuesSchema.properties)).not.toContain("total");
+    const mcpForged = await mcp("other", "submit_response", {
+      id: poll.id,
+      name: "AI",
+      comment: "",
+      values: { ...order, per_person: "1" },
+      pollRevision: 0,
+      editKey: secret(),
+      idempotencyKey: crypto.randomUUID(),
+    });
+    expect(mcpForged.isError).toBe(true);
+    expect(mcpForged.content[0]!.text).toMatch(/^422: .*per_person/);
+  });
+  it.each([
+    [{ op: "pow", args: [{ literal: 1 }, { literal: 2 }] }, "op は"],
+    [{ op: "divide", args: [{ literal: 1 }, { literal: 0 }] }, "入力にかかわらず0で割る"],
+  ])("不正な計算定義 %j は作成APIとMCPで422", async (expr, message) => {
+    const broken = JSON.parse(JSON.stringify(CURRY_LUNCH_FORM));
+    broken.computed.total.expr = expr;
+    const http = await create(await signed(), {}, { ...body(), form: broken });
+    expect(http.status).toBe(422);
+    expect((await json(http)).error).toContain(message);
+    const viaMcp = await mcp("owner", "create_poll", { ...body(), form: broken });
+    expect(viaMcp.isError).toBe(true);
+    expect(viaMcp.content[0]!.text).toMatch(/^422: /);
+    expect(viaMcp.content[0]!.text).toContain(message);
   });
 });

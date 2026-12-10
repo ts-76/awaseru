@@ -14,6 +14,7 @@ import {
   type Field,
   type FieldType,
   type FormDefinition,
+  type FormDefinitionV1,
   type FormIssue,
 } from "../shared/form";
 
@@ -91,6 +92,12 @@ function itemFrom(
 
 /** A builder model of a validated definition, or why it must stay JSON-only. */
 export function toModel(form: FormDefinition): ToModelResult {
+  if ((form as { version: unknown }).version === 2)
+    return {
+      ok: false,
+      reason:
+        "計算項目（version 2）を含む定義は組み立て画面で扱えません。式・価格表・表示はJSONで編集し、下のプレビューで計算結果を確かめてください。",
+    };
   if ((form as { version: unknown }).version !== 1)
     return { ok: false, reason: "version 1 以外の定義は組み立て画面で扱えません。" };
   const elements = form.ui.elements;
@@ -200,7 +207,7 @@ export function fromModel(model: BuilderModel): FormDefinition {
     fields: ordered(fields, model.fieldOrder),
     ui: {
       root: model.rootId,
-      elements: ordered(elements, model.elementOrder) as FormDefinition["ui"]["elements"],
+      elements: ordered(elements, model.elementOrder) as FormDefinitionV1["ui"]["elements"],
     },
   };
 }
@@ -304,6 +311,7 @@ export const COMPONENT_NAMES: Record<ComponentType, string> = {
   TextArea: "複数行",
   NumberInput: "数値入力",
   Checkbox: "チェック",
+  ComputedValue: "計算結果",
 };
 
 /** Components that can show a field of this type (text: by `multiline`). */
