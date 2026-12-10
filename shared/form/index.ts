@@ -9,3 +9,4 @@ export * from "./storage";
 export * from "./redact";
 export * from "./summary";
 export * from "./templates";
+export * from "./ai-prompt";
