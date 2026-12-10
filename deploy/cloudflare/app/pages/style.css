@@ -336,22 +336,30 @@ legend {
   color: var(--success);
 }
 .poll-page {
-  max-width: 1148px;
+  width: calc(100% - 72px);
+  max-width: 1200px;
   margin: 48px auto 70px;
 }
 .poll-title {
+  margin-bottom: 24px;
+}
+.poll-title-line {
   display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 30px;
-  margin-bottom: 40px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
 }
 .poll-title h1 {
   font-size: 32px;
   font-weight: 700;
   line-height: 1.5;
   letter-spacing: -0.02em;
-  margin: 14px 0 12px;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.poll-title .description {
+  margin-top: 8px;
 }
 .description {
   white-space: pre-wrap;
@@ -386,7 +394,7 @@ legend {
   flex-wrap: wrap;
   align-items: center;
   gap: 16px;
-  margin: -8px 0 40px;
+  margin: 0 0 40px;
   color: var(--text);
 }
 .calendar-add {
@@ -512,6 +520,15 @@ details[open] > summary::before {
 .results {
   margin-bottom: 40px;
 }
+.results > .section-heading {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+}
+.final-date .notice {
+  flex-basis: 100%;
+  margin: 0;
+}
 .count {
   display: inline-block;
   vertical-align: 0.15em;
@@ -634,14 +651,21 @@ tbody td.answer .answer-mark {
   padding: 8px 0;
   min-height: 44px;
 }
-.bottom-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 320px;
-  gap: 48px;
-  align-items: start;
+.answer-form {
+  margin-bottom: 40px;
 }
-.bottom-grid.solo {
-  grid-template-columns: minmax(0, 650px);
+.answer-details {
+  max-width: 784px;
+}
+#answer-heading {
+  scroll-margin-top: 100px;
+}
+.admin-panel {
+  max-width: 440px;
+  margin-bottom: 40px;
+}
+.admin-share {
+  margin-top: 20px;
 }
 .answer-form h2,
 .admin-panel h2 {
@@ -779,14 +803,6 @@ tbody td.answer .answer-mark {
 .optional-field .field {
   margin-top: 4px;
 }
-.answer-jump {
-  display: none;
-}
-.poll-actions {
-  display: flex;
-  gap: 12px;
-  align-items: center;
-}
 .edit-share {
   margin-top: 20px;
 }
@@ -869,12 +885,6 @@ tbody td.answer .answer-mark {
   }
   .site-header nav a:hover {
     background: var(--main-tint);
-  }
-}
-@media (max-width: 1200px) {
-  .poll-page {
-    margin-left: 36px;
-    margin-right: 36px;
   }
 }
 @media (max-width: 800px) {
@@ -962,33 +972,17 @@ tbody td.answer .answer-mark {
     font-size: 14px;
   }
   .poll-page {
+    width: auto;
     margin: 24px 16px 40px;
   }
   .poll-title {
-    align-items: stretch;
-    flex-direction: column;
-    gap: 16px;
-    margin-bottom: 28px;
+    margin-bottom: 20px;
   }
   .poll-title h1 {
     font-size: 26px;
-    margin: 12px 0 8px;
   }
   .description {
     font-size: 14px;
-  }
-  .poll-actions {
-    justify-content: flex-start;
-    flex-wrap: wrap;
-    gap: 8px;
-  }
-  .answer-jump {
-    display: inline-flex;
-    flex: 1;
-  }
-  .poll-actions .text-button {
-    font-size: 14px;
-    padding-inline: 12px;
   }
   .share-section {
     margin-bottom: 28px;
@@ -1016,22 +1010,10 @@ tbody td.answer .answer-mark {
     min-height: 44px;
     padding: 10px 0;
   }
-  .bottom-grid,
-  .bottom-grid.solo {
-    grid-template-columns: 1fr;
-    gap: 28px;
-  }
-  .results {
+  .answer-form,
+  .results,
+  .admin-panel {
     margin-bottom: 28px;
-  }
-  .results > .section-heading {
-    display: block;
-    margin-bottom: 16px;
-  }
-  .results > .section-heading > span {
-    display: block;
-    margin-top: 8px;
-    font-size: 12px;
   }
   table {
     width: max-content;
@@ -1082,16 +1064,13 @@ tbody td.answer .answer-mark {
   .final-date strong {
     font-size: 20px;
   }
-  .answer-form {
-    scroll-margin-top: 20px;
-  }
   .answer-form h2,
   .admin-panel h2 {
     margin-bottom: 16px;
     font-size: 18px;
   }
   #answer-heading {
-    scroll-margin-top: 20px;
+    scroll-margin-top: 80px;
   }
   .answer-option-row {
     font-size: 14px;
@@ -1658,8 +1637,8 @@ button.primary:disabled {
   html {
     scroll-padding-bottom: calc(76px + env(safe-area-inset-bottom));
   }
-  /* The submit action floats with the thumb while the form scrolls. */
-  .answer-form > form > .primary.full {
+  /* The submit action floats while the participant fields scroll. */
+  .answer-details > .primary.full {
     position: sticky;
     bottom: max(12px, env(safe-area-inset-bottom));
     z-index: 5;
@@ -1839,8 +1818,14 @@ button.primary:disabled {
   font-size: 14px;
   letter-spacing: 0;
 }
-.answer-calendar .calendar-week + .answer-month {
+.answer-month:first-child {
   margin-top: 2px;
+}
+.answer-weekdays {
+  padding-block: 8px;
+  color: var(--text-muted);
+  font-size: 12px;
+  text-align: center;
 }
 .answer-gap {
   margin: 2px 0 6px;
@@ -1849,10 +1834,13 @@ button.primary:disabled {
   letter-spacing: 0.02em;
   color: var(--text-muted);
 }
+.answer-weekdays,
 .answer-week {
   display: grid;
   grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 4px;
+}
+.answer-week {
   margin-bottom: 4px;
 }
 .answer-day {
@@ -1865,20 +1853,21 @@ button.primary:disabled {
   background: var(--surface);
 }
 .answer-day.empty {
-  padding: 6px 10px;
   background: transparent;
+}
+.answer-day.empty .answer-date {
   color: var(--text-muted);
-  font-size: 12px;
-  font-variant-numeric: tabular-nums;
+  font-weight: normal;
 }
 .answer-date {
+  display: grid;
+  place-items: center;
   min-height: 28px;
-  padding: 2px 6px;
+  padding: 2px 0;
   border: 0;
   border-radius: var(--radius-badge);
   background: transparent;
   color: var(--text);
-  text-align: left;
   font-size: 12px;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1958,7 +1947,7 @@ button.primary:disabled {
     margin: 8px -18px 0;
     padding: 8px 10px;
   }
-  .answer-calendar .calendar-week,
+  .answer-weekdays,
   .answer-week {
     min-width: 304px;
   }
@@ -1983,14 +1972,12 @@ button.primary:disabled {
   }
 }
 @container (max-width: 559px) {
+  .answer-weekdays,
   .answer-week {
     gap: 2px;
   }
   .answer-day {
     padding: 2px;
-  }
-  .answer-day.empty {
-    padding: 6px 4px;
   }
   .answer-chip {
     flex-direction: column;
@@ -2066,7 +2053,7 @@ button.primary:disabled {
   }
 }
 @media (hover: hover) and (pointer: fine) {
-  .answer-date:hover {
+  button.answer-date:hover {
     background: var(--main-tint);
     color: var(--main);
   }
@@ -2207,6 +2194,7 @@ td.answer.custom {
   white-space: nowrap;
 }
 .scope-note {
+  margin: -12px 0 16px;
   font-size: 12px;
   color: var(--text-muted);
 }
