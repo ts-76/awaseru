@@ -639,7 +639,7 @@ export class SchedulingService {
     if (plan.changed) {
       const changed = await this.db
         .prepare(
-          `UPDATE polls SET slots=?,slot_ends=?,slot_ids=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('open','closed') AND ${guard.column}=?`,
+          "UPDATE polls SET slots=?,slot_ends=?,slot_ids=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('open','closed') AND (admin_hash=? OR owner_id=?)",
         )
         .bind(
           JSON.stringify(plan.slots),
@@ -647,7 +647,8 @@ export class SchedulingService {
           JSON.stringify(plan.slotIds),
           id,
           b.revision,
-          guard.value,
+          guard.column === "admin_hash" ? guard.value : null,
+          guard.column === "owner_id" ? guard.value : null,
         )
         .run();
       if (!changed.meta.changes)
