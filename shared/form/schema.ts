@@ -5,9 +5,11 @@ import {
   COMPONENT_TYPES,
   ELEMENT_ID_PATTERN,
   FIELD_ID_PATTERN,
+  V1_COMPONENT_TYPES,
   type ComponentType,
 } from "./catalog";
-import { MAX_ELEMENTS, NUMBER_LIMIT } from "./limits";
+import type { Expr } from "./expr";
+import { MAX_COMPUTED, MAX_DECIMAL_PLACES, MAX_ELEMENTS, MAX_PRICE, NUMBER_LIMIT } from "./limits";
 
 export const OPTION_VALUE_PATTERN = /^[a-z0-9_]{1,16}$/;
 
@@ -166,39 +168,118 @@ function elementSchemaFor<T extends ComponentType>(type: T) {
 type ElementSchemas = {
   [K in ComponentType]: ReturnType<typeof elementSchemaFor<K>>;
 }[ComponentType];
+type V1ElementSchemas = {
+  [K in Exclude<ComponentType, "ComputedValue">]: ReturnType<typeof elementSchemaFor<K>>;
+}[Exclude<ComponentType, "ComputedValue">];
+const unknownComponent = (types: readonly string[]) => (iss: { code: string }) =>
+  iss.code === "invalid_union"
+    ? `カタログにない部品です。使える部品: ${types.join("・")}`
+    : undefined;
+/** Elements of form version 1 (unchanged: no `ComputedValue`). */
 export const elementSchema = z.discriminatedUnion(
+  "type",
+  V1_COMPONENT_TYPES.map((t) => elementSchemaFor(t)) as unknown as [
+    V1ElementSchemas,
+    ...V1ElementSchemas[],
+  ],
+  { error: unknownComponent(V1_COMPONENT_TYPES) },
+);
+/** Elements of form version 2: version 1 plus `ComputedValue`. */
+export const elementV2Schema = z.discriminatedUnion(
   "type",
   COMPONENT_TYPES.map((t) => elementSchemaFor(t)) as unknown as [
     ElementSchemas,
     ...ElementSchemas[],
   ],
-  {
-    error: (iss) =>
-      iss.code === "invalid_union"
-        ? `カタログにない部品です。使える部品: ${COMPONENT_TYPES.join("・")}`
-        : undefined,
-  },
+  { error: unknownComponent(COMPONENT_TYPES) },
 );
 
+const fieldsSchema = z.record(fieldId, fieldSchema, {
+  error: (iss) => (iss.code === "invalid_key" ? FIELD_ID_MESSAGE : undefined),
+});
+function uiSchema<T extends z.ZodType>(element: T) {
+  return z
+    .object({
+      root: elementId,
+      elements: z.record(elementId, element, {
+        error: (iss) => (iss.code === "invalid_key" ? ELEMENT_ID_MESSAGE : undefined),
+      }),
+    })
+    .strict();
+}
+
+/** Form version 1: kept exactly as before (no `computed`, `pricing` or `ComputedValue`). */
 export const formDefinitionSchema = z
   .object({
-    version: z.literal(1, { error: "version は 1 にしてください。" }),
-    fields: z.record(fieldId, fieldSchema, {
-      error: (iss) => (iss.code === "invalid_key" ? FIELD_ID_MESSAGE : undefined),
-    }),
-    ui: z
-      .object({
-        root: elementId,
-        elements: z.record(elementId, elementSchema, {
-          error: (iss) => (iss.code === "invalid_key" ? ELEMENT_ID_MESSAGE : undefined),
-        }),
-      })
-      .strict(),
+    version: z.literal(1, { error: "version は 1 か 2 にしてください。" }),
+    fields: fieldsSchema,
+    ui: uiSchema(elementSchema),
   })
   .strict();
 
-export type FormDefinition = z.output<typeof formDefinitionSchema>;
-export type FormDefinitionInput = z.input<typeof formDefinitionSchema>;
+const COMPUTED_ID_MESSAGE = "計算IDは英小文字で始まる英小文字・数字・_ の32字以内にしてください。";
+export const computedDefinitionSchema = z
+  .object({
+    /** Checked by `parseExpr` (bounded before it is walked recursively). */
+    expr: z.unknown(),
+    decimalPlaces: z
+      .number()
+      .int()
+      .min(0, `decimalPlaces は 0〜${MAX_DECIMAL_PLACES} の整数にしてください。`)
+      .max(MAX_DECIMAL_PLACES, `decimalPlaces は 0〜${MAX_DECIMAL_PLACES} の整数にしてください。`),
+  })
+  .strict();
+export const pricingSchema = z
+  .object({
+    currency: z.literal("JPY", { error: 'currency は "JPY" にしてください。' }),
+    amounts: z.record(
+      fieldId,
+      z.record(
+        optionValue,
+        z
+          .number()
+          .int(`金額は 0〜${MAX_PRICE} の整数（円）にしてください。`)
+          .min(0, `金額は 0〜${MAX_PRICE} の整数（円）にしてください。`)
+          .max(MAX_PRICE, `金額は 0〜${MAX_PRICE} の整数（円）にしてください。`),
+      ),
+    ),
+  })
+  .strict();
+
+/**
+ * Form version 2 (R23): version 1 plus computed values (`computed`), an
+ * optional price table (`pricing`) and the `ComputedValue` component.
+ */
+export const formDefinitionV2Schema = z
+  .object({
+    version: z.literal(2),
+    fields: fieldsSchema,
+    ui: uiSchema(elementV2Schema),
+    computed: z
+      .record(z.string().regex(FIELD_ID_PATTERN, COMPUTED_ID_MESSAGE), computedDefinitionSchema, {
+        error: (iss) =>
+          iss.code === "invalid_key"
+            ? COMPUTED_ID_MESSAGE
+            : iss.code === "invalid_type"
+              ? "version 2 の定義には computed（計算IDごとの式）が必要です。計算を使わない場合は version 1 にしてください。"
+              : undefined,
+      })
+      .refine((c) => Object.keys(c).length >= 1, "computed には計算を1つ以上置いてください。")
+      .refine((c) => Object.keys(c).length <= MAX_COMPUTED, `計算は${MAX_COMPUTED}個までです。`),
+    pricing: pricingSchema.optional(),
+  })
+  .strict();
+
+export type ComputedDefinition = { expr: Expr; decimalPlaces: number };
+export type Pricing = z.output<typeof pricingSchema>;
+export type FormDefinitionV1 = z.output<typeof formDefinitionSchema>;
+export type FormDefinitionV2 = Omit<z.output<typeof formDefinitionV2Schema>, "computed"> & {
+  computed: Record<string, ComputedDefinition>;
+};
+export type FormDefinition = FormDefinitionV1 | FormDefinitionV2;
+export type FormDefinitionInput =
+  | z.input<typeof formDefinitionSchema>
+  | z.input<typeof formDefinitionV2Schema>;
 export type Field = z.output<typeof fieldSchema>;
 export type PerSlotChoiceField = z.output<typeof perSlotChoiceSchema>;
 export type SingleChoiceField = z.output<typeof singleChoiceSchema>;
@@ -206,7 +287,7 @@ export type MultiChoiceField = z.output<typeof multiChoiceSchema>;
 export type TextField = z.output<typeof textFieldSchema>;
 export type NumberField = z.output<typeof numberFieldSchema>;
 export type BooleanField = z.output<typeof booleanFieldSchema>;
-export type Element = z.output<typeof elementSchema>;
+export type Element = z.output<typeof elementV2Schema>;
 export type Condition = z.output<typeof conditionSchema>;
 
 /** One stored value: the primary field holds `{ slotId: optionValue }`. */

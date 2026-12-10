@@ -14,6 +14,7 @@ import {
   MAX_FORM_BYTES,
   STANDARD_FORM,
   aiFormPrompt,
+  AI_PROMPT_COMPUTED_EXAMPLE,
   validateForm,
   type FormDefinition,
 } from "../shared/form";
@@ -22,6 +23,7 @@ import {
   addSection,
   addText,
   canAddField,
+  canonical,
   conditionTargets,
   fromModel,
   isStandardForm,
@@ -35,7 +37,13 @@ import {
   type BuilderField,
   type BuilderModel,
 } from "../pages/_form-builder-model";
-import { FormBuilder, choiceOf, evaluateJson, evaluateModel } from "../pages/_form-builder";
+import {
+  FormBuilder,
+  choiceOf,
+  evaluateJson,
+  evaluateModel,
+  templateSource,
+} from "../pages/_form-builder";
 import { createBody } from "../pages/_create-body";
 
 const valid = (def: unknown): FormDefinition => {
@@ -158,7 +166,7 @@ const rich = {
 };
 
 describe("組み立て ⇔ 定義の変換（往復で情報を落とさない）", () => {
-  it.each(FORM_TEMPLATES.map((t) => [t.id, t.form] as const))(
+  it.each(FORM_TEMPLATES.filter((t) => t.form.version === 1).map((t) => [t.id, t.form] as const))(
     "テンプレート %s は組み立てで開け、同じJSONに戻る",
     (_id, form) => {
       const checked = valid(form);
@@ -228,6 +236,18 @@ describe("組み立て ⇔ 定義の変換（往復で情報を落とさない�
       const choice = choiceOf(evaluated);
       expect(choice.ok && choice.form).toEqual(def);
     }
+  });
+  it("計算項目のテンプレート（カレーランチ）はJSONで開き、そのまま作成できる", () => {
+    const { source, applied } = templateSource("curry-lunch");
+    expect(source.mode).toBe("json");
+    if (source.mode !== "json") return;
+    const evaluated = evaluateJson(source.text);
+    expect(evaluated.kind).toBe("valid");
+    if (evaluated.kind !== "valid") return;
+    expect(evaluated.jsonOnly).toContain("計算項目");
+    expect(canonical(evaluated.form)).toBe(applied);
+    expect(choiceOf(evaluated)).toMatchObject({ ok: true, form: JSON.parse(source.text) });
+    expect(templateSource("attendance").source.mode).toBe("builder");
   });
   it("version 1 以外は組み立てで開かない（v2 の計算項目などはJSONで扱う）", () => {
     const v2 = { ...valid(STANDARD_FORM), version: 2 } as unknown as FormDefinition;
@@ -308,7 +328,7 @@ describe("作成リクエスト（標準フォームの互換）", () => {
     }
   });
   it("標準以外は定義をそのまま form に入れ、サーバーの入力スキーマと検証を通る", () => {
-    for (const t of FORM_TEMPLATES.filter((t) => t.id !== "standard")) {
+    for (const t of FORM_TEMPLATES.filter((t) => t.id !== "standard" && t.form.version === 1)) {
       const choice = choiceOf(evaluateModel(modelOf(t.form)));
       expect(choice.ok && choice.form).toBeTruthy();
       const parsed = createSchema.parse(
@@ -418,7 +438,11 @@ describe("組み立ての操作とガードレール", () => {
 describe("AI用の指示", () => {
   const prompt = aiFormPrompt("懇親会の出欠");
   it("カタログ・上限・規則・依頼を含む", () => {
-    for (const type of COMPONENT_TYPES) expect(prompt).toContain(`- ${type}`);
+    for (const type of COMPONENT_TYPES.filter((t) => t !== "ComputedValue"))
+      expect(prompt).toContain(`- ${type}`);
+    // Version 1 by default: no computed component.
+    expect(prompt).not.toContain("- ComputedValue");
+    expect(prompt).toContain('"version": 1');
     for (const n of [MAX_EXTRA_FIELDS, MAX_ELEMENTS, MAX_DEPTH, MAX_FORM_BYTES, MAX_ANSWER_BYTES])
       expect(prompt).toContain(String(n));
     for (const word of ["$bindState", "anySlot", "organizer", "create_poll", "懇親会の出欠"])
@@ -441,6 +465,26 @@ describe("AI用の指示", () => {
       }).success,
     ).toBe(true);
     expect(evaluateJson(JSON.stringify(example)).kind).toBe("valid");
+  });
+  it("計算項目を選ぶと version 2 の規則とカレーランチの例を含み、例はJSONだけで作成できる", () => {
+    const v2 = aiFormPrompt("ランチ注文の合計", { computed: true });
+    for (const type of COMPONENT_TYPES) expect(v2).toContain(`- ${type}`);
+    for (const word of [
+      '"version": 2',
+      "selectedPrice",
+      "ifHidden",
+      "decimalPlaces",
+      "pricing",
+      "$computed",
+    ])
+      expect(v2).toContain(word);
+    const example = JSON.parse(v2.slice(v2.indexOf("## 正しい例")).replace(/^[^\n]*\n/, ""));
+    expect(example).toEqual(JSON.parse(JSON.stringify(AI_PROMPT_COMPUTED_EXAMPLE)));
+    expect(validateForm(example).ok).toBe(true);
+    const evaluated = evaluateJson(JSON.stringify(example));
+    expect(evaluated.kind).toBe("valid");
+    if (evaluated.kind === "valid") expect(evaluated.jsonOnly).toContain("計算項目");
+    expect(choiceOf(evaluated)).toMatchObject({ ok: true, form: example });
   });
 });
 

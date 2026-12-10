@@ -3,6 +3,7 @@ import type { AnswerValues, Field, FormDefinition } from "./schema";
 import { primaryFieldId } from "./validate";
 import { evaluateVisibility, hasValue, renderOrder } from "./visibility";
 import { boundFieldId } from "./catalog";
+import { NUMBER_LIMIT } from "./limits";
 
 const japanese = z.locales.ja().localeError;
 const name = (field: Field) => `「${field.label}」`;
@@ -100,8 +101,8 @@ export function fieldValueSchema(field: Field, slotIds: readonly string[]): z.Zo
         )
         .refine((v) => !LONE_SURROGATE.test(v), `${n}に不正な文字が含まれています。`);
     case "number": {
-      const min = field.min ?? -1_000_000,
-        max = field.max ?? 1_000_000;
+      const min = field.min ?? -NUMBER_LIMIT,
+        max = field.max ?? NUMBER_LIMIT;
       const range = `${n}は${min}〜${max}の整数にしてください。`;
       return z
         .number({ error: or(range) })

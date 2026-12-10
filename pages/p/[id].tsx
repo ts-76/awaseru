@@ -3,6 +3,7 @@ import type { calendarLinks } from "../../server/calendar-links";
 import type { PublicPoll, ResponseView, SavedResponse } from "../../server/service";
 import type { Props } from "./[id].server";
 import {
+  scopeLabels,
   evaluateVisibility,
   hasValue,
   requiredMessage,
@@ -42,9 +43,7 @@ type Status = { status?: number; code?: string };
 type OrganizerData = { source: PublicPoll; poll: PublicPoll };
 
 function fieldLabels(form: FormDefinition, visibility: "public" | "organizer") {
-  return Object.values(form.fields)
-    .filter((f) => f.visibility === visibility && f.type !== "perSlot.choice")
-    .map((f) => f.label);
+  return scopeLabels(form, visibility);
 }
 /** Unanswered slots plus required fields shown now but left empty. */
 function missingCount(form: FormDefinition, slotIds: string[], draft: Draft) {

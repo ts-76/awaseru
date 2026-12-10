@@ -1,7 +1,13 @@
 import { useId, type ReactNode } from "react";
 import {
   boundFieldId,
+  computeAll,
+  computedErrorCause,
+  displayedComputedId,
   evaluateVisibility,
+  formatComputedValue,
+  optionPrice,
+  type ComputedOutcome,
   hasValue,
   primaryFieldId,
   type Element,
@@ -51,6 +57,8 @@ export function AnswerFields({
   const slotIds = slots.map((s) => s.id);
   const values = draftValues(form, draft);
   const shown = evaluateVisibility(form, values, slotIds).elements;
+  // Same calculation as the server (R23), live from what is typed.
+  const computed = computeAll(form, slotIds, values);
   const missing = (id: string, field: Field) =>
     showMissing &&
     field.required &&
@@ -90,6 +98,17 @@ export function AnswerFields({
             {element.props.content}
           </p>
         );
+      case "ComputedValue": {
+        const computedId = displayedComputedId(element);
+        return (
+          <ComputedOutput
+            key={elementId}
+            label={element.props.label}
+            unit={element.props.unit}
+            outcome={computedId === undefined ? undefined : computed.get(computedId)}
+          />
+        );
+      }
       default: {
         const fieldId = boundFieldId(element);
         const field = fieldId === undefined ? undefined : form.fields[fieldId];
@@ -115,6 +134,54 @@ export function AnswerFields({
     }
   }
   return <div className="answer-fields">{render(form.ui.root)}</div>;
+}
+
+/**
+ * A computed value on the respondent's own screen: the rounded result, "not
+ * yet computed" while an optional input is blank, or the error with its cause
+ * (the respondent may read every result of their own answer).
+ */
+export function ComputedOutput({
+  label,
+  unit,
+  outcome,
+}: {
+  label: string;
+  unit?: string;
+  outcome: ComputedOutcome | undefined;
+}) {
+  if (!outcome) return null;
+  return (
+    <div className="computed-value" data-status={outcome.status}>
+      <span className="computed-label">{label}</span>
+      <output aria-live="polite">
+        {outcome.status === "ok" ? (
+          <>
+            <strong>{formatComputedValue(outcome.value)}</strong>
+            {unit && <span className="field-unit">{unit}</span>}
+          </>
+        ) : outcome.status === "error" ? (
+          <span className="computed-error">
+            計算できません（{computedErrorCause(outcome.cause)}）
+          </span>
+        ) : (
+          <span className="computed-pending">入力すると計算します</span>
+        )}
+      </output>
+    </div>
+  );
+}
+
+/** Option label with its price when the field has a price table (labels are public). */
+function optionText(
+  form: FormDefinition,
+  fieldId: string,
+  option: { value: string; label: string },
+) {
+  const price = optionPrice(form, fieldId, option.value);
+  return price === undefined
+    ? option.label
+    : `${option.label}（${price.toLocaleString("ja-JP")}円）`;
 }
 
 function FieldLabel({ field }: { field: Field }) {
@@ -197,7 +264,7 @@ function FieldInput({
               <option value="">選んでください</option>
               {field.options.map((o) => (
                 <option key={o.value} value={o.value}>
-                  {o.label}
+                  {optionText(form, fieldId, o)}
                 </option>
               ))}
             </select>
@@ -225,7 +292,7 @@ function FieldInput({
                     setField(fieldId, value === o.value && !field.required ? undefined : o.value)
                   }
                 >
-                  {o.label}
+                  {optionText(form, fieldId, o)}
                 </button>
               ))}
             </div>
@@ -250,7 +317,7 @@ function FieldInput({
                   checked={value === o.value}
                   onChange={() => setField(fieldId, o.value)}
                 />
-                {o.label}
+                {optionText(form, fieldId, o)}
               </label>
             ))}
           </div>
@@ -296,7 +363,7 @@ function FieldInput({
                     })
                   }
                 />
-                {o.label}
+                {optionText(form, fieldId, o)}
               </label>
             ))}
           </div>

@@ -13,6 +13,8 @@ export type FieldType = (typeof FIELD_TYPES)[number];
 export const FIELD_ID_PATTERN = /^[a-z][a-z0-9_]{0,31}$/;
 export const ELEMENT_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,31}$/;
 export const BIND_PATTERN = /^\/[a-z][a-z0-9_]{0,31}$/;
+/** `{"$computed":"/<computedId>"}` in `ComputedValue` (form version 2). */
+export const COMPUTED_POINTER_PATTERN = BIND_PATTERN;
 
 /** `{"$bindState":"/<fieldId>"}`: the only dynamic value a component may hold. */
 export const bindingSchema = z
@@ -25,9 +27,24 @@ export const bindingSchema = z
 
 const placeholder = z.string().max(100).optional();
 
+/** `{"$computed":"/<computedId>"}`: the value a `ComputedValue` displays. */
+export const computedPointerSchema = z
+  .object({
+    $computed: z
+      .string()
+      .regex(
+        COMPUTED_POINTER_PATTERN,
+        'ComputedValue の value は {"$computed":"/計算ID"} にしてください。',
+      ),
+  })
+  .strict();
+
 type CatalogEntry = {
-  /** container: has children; content: static text; input: binds exactly one field. */
-  kind: "container" | "content" | "input";
+  /**
+   * container: has children; content: static text; input: binds exactly one
+   * field; computed: shows one computed value (form version 2 only).
+   */
+  kind: "container" | "content" | "input" | "computed";
   props: z.ZodObject;
   /** Field types an input component accepts. */
   accepts?: readonly FieldType[];
@@ -123,10 +140,26 @@ export const CATALOG = {
     accepts: ["boolean"],
     description: "チェック1つ",
   },
+  ComputedValue: {
+    kind: "computed",
+    props: z
+      .object({
+        label: z.string().trim().min(1).max(60),
+        value: computedPointerSchema,
+        unit: z.string().max(8).optional(),
+      })
+      .strict(),
+    description: "計算項目の結果を表示する（version 2 のみ）",
+  },
 } as const satisfies Record<string, CatalogEntry>;
 
 export type ComponentType = keyof typeof CATALOG;
 export const COMPONENT_TYPES = Object.keys(CATALOG) as ComponentType[];
+/** Components of form version 1 (unchanged): everything but `ComputedValue`. */
+export const V1_COMPONENT_TYPES = COMPONENT_TYPES.filter((t) => t !== "ComputedValue") as Exclude<
+  ComponentType,
+  "ComputedValue"
+>[];
 
 const catalogMap: ReadonlyMap<string, CatalogEntry> = new Map(Object.entries(CATALOG));
 
@@ -141,4 +174,11 @@ export function boundFieldId(element: { type: string; props: unknown }): string 
   if (entry?.kind !== "input") return undefined;
   const value = (element.props as { value?: { $bindState?: unknown } }).value;
   return typeof value?.$bindState === "string" ? value.$bindState.slice(1) : undefined;
+}
+
+/** Computed ID shown by a `ComputedValue` element, or undefined for other elements. */
+export function displayedComputedId(element: { type: string; props: unknown }): string | undefined {
+  if (catalogEntry(element.type)?.kind !== "computed") return undefined;
+  const value = (element.props as { value?: { $computed?: unknown } }).value;
+  return typeof value?.$computed === "string" ? value.$computed.slice(1) : undefined;
 }

@@ -1,7 +1,14 @@
 import {
+  computedElements,
+  computedEntries,
+  computedLabel,
+  computedScopes,
+  formatComputedValue,
+  optionPrice,
   primaryFieldId,
   summarize,
   type AnswerValue,
+  type ComputedResult,
   type Field,
   type FormDefinition,
 } from "../shared/form";
@@ -11,17 +18,35 @@ import { AnswerMark, answerNames, dateLabel } from "./_ui";
 
 const MARKS: Record<string, string> = { yes: "○", maybe: "△", no: "×" };
 
-/** One stored value as text for read-only views. */
-export function formatValue(field: Field, value: AnswerValue | undefined): string {
+/** A computed result as text; absent (does not apply) is empty. */
+export function formatComputed(result: ComputedResult | undefined, unit?: string): string {
+  if (!result) return "";
+  if (result.status === "ok") return `${formatComputedValue(result.value)}${unit ?? ""}`;
+  return result.status === "error" ? "計算できません" : "未計算";
+}
+
+/** One stored value as text for read-only views (with prices when the form has them). */
+export function formatValue(
+  field: Field,
+  value: AnswerValue | undefined,
+  form?: FormDefinition,
+  fieldId?: string,
+): string {
   if (value === undefined || value === null) return "";
+  const label = (o: { value: string; label: string }) => {
+    const price = form && fieldId !== undefined ? optionPrice(form, fieldId, o.value) : undefined;
+    return price === undefined ? o.label : `${o.label}（${price.toLocaleString("ja-JP")}円）`;
+  };
   switch (field.type) {
-    case "singleChoice":
-      return field.options.find((o) => o.value === value)?.label ?? "";
+    case "singleChoice": {
+      const option = field.options.find((o) => o.value === value);
+      return option ? label(option) : "";
+    }
     case "multiChoice":
       return Array.isArray(value)
         ? field.options
             .filter((o) => value.includes(o.value))
-            .map((o) => o.label)
+            .map(label)
             .join("・")
         : "";
     case "number":
@@ -63,6 +88,22 @@ export function AnswerResults({
     markPrimary ? MARKS[value]! : (primary.options.find((o) => o.value === value)?.label ?? "");
   const extraFields = Object.entries(form.fields).filter(
     ([, f]) => f.type !== "perSlot.choice" && (organizerView || f.visibility === "public"),
+  );
+  // Computed values the viewer may read; their results come from the server (R23).
+  const scopes = computedScopes(form);
+  const displays = computedElements(form);
+  const computedColumns = computedEntries(form).flatMap(([id]) =>
+    organizerView || scopes.get(id) === "public"
+      ? [
+          {
+            id,
+            label: computedLabel(form, id),
+            organizer: scopes.get(id) !== "public",
+            unit: (form.ui.elements[displays.get(id) ?? ""]?.props as { unit?: string } | undefined)
+              ?.unit,
+          },
+        ]
+      : [],
   );
   return (
     <>
@@ -144,7 +185,7 @@ export function AnswerResults({
           </tbody>
         </table>
       </div>
-      {extraFields.length > 0 && (
+      {(extraFields.length > 0 || computedColumns.length > 0) && (
         <div className="field-results">
           <h3>回答項目</h3>
           <dl className="field-summaries">
@@ -185,6 +226,12 @@ export function AnswerResults({
                         )}
                       </th>
                     ))}
+                    {computedColumns.map((c) => (
+                      <th key={`computed-${c.id}`} scope="col">
+                        {c.label}
+                        {c.organizer && <span className="scope-badge">主催者のみ</span>}
+                      </th>
+                    ))}
                   </tr>
                 </thead>
                 <tbody>
@@ -193,7 +240,22 @@ export function AnswerResults({
                       <th scope="row">{r.name}</th>
                       {extraFields.map(([id, f]) => (
                         <td key={id}>
-                          {formatValue(f, Object.hasOwn(r.values, id) ? r.values[id] : undefined)}
+                          {formatValue(
+                            f,
+                            Object.hasOwn(r.values, id) ? r.values[id] : undefined,
+                            form,
+                            id,
+                          )}
+                        </td>
+                      ))}
+                      {computedColumns.map((c) => (
+                        <td key={`computed-${c.id}`} className="computed-cell">
+                          {formatComputed(
+                            r.computed && Object.hasOwn(r.computed, c.id)
+                              ? r.computed[c.id]
+                              : undefined,
+                            c.unit,
+                          )}
                         </td>
                       ))}
                     </tr>

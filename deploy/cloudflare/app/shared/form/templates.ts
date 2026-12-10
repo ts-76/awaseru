@@ -1,3 +1,4 @@
+import type { Expr } from "./expr";
 import type { FormDefinition } from "./schema";
 
 const bind = (fieldId: string) => ({ $bindState: `/${fieldId}` });
@@ -143,6 +144,114 @@ const format: FormDefinition = {
   },
 };
 
+const yen = (fieldId: string): Expr => ({ selectedPrice: fieldId });
+const orderTotal = {
+  op: "add" as const,
+  args: [
+    yen("curry"),
+    { op: "add" as const, args: [yen("spice"), yen("toppings")] as [Expr, Expr] },
+  ] as [Expr, Expr],
+};
+
+/**
+ * Curry lunch (R23, C8): the order is asked only from people with a ○, the
+ * total adds the curry, the spice surcharge (5〜7辛 +100円) and the toppings,
+ * and the optional party size splits it per person. Version 2, so it is edited
+ * as JSON. The same definition is checked in as `docs/examples/curry-lunch-form.json`.
+ */
+export const CURRY_LUNCH_FORM: FormDefinition = {
+  version: 2,
+  fields: {
+    attendance: {
+      type: "perSlot.choice",
+      label: "参加できますか",
+      visibility: "public",
+      required: true,
+      options: [
+        { value: "yes", label: "参加する", score: 1 },
+        { value: "no", label: "参加しない", score: 0 },
+      ],
+    },
+    curry: {
+      type: "singleChoice",
+      label: "カレーの種類",
+      visibility: "public",
+      required: true,
+      options: [
+        { value: "chicken", label: "チキンカレー" },
+        { value: "keema", label: "キーマカレー" },
+        { value: "vegetable", label: "野菜カレー" },
+      ],
+    },
+    spice: {
+      type: "singleChoice",
+      label: "辛さ",
+      visibility: "public",
+      required: true,
+      options: ["1", "2", "3", "4", "5", "6", "7"].map((v) => ({ value: v, label: `${v}辛` })),
+    },
+    toppings: {
+      type: "multiChoice",
+      label: "トッピング",
+      visibility: "public",
+      required: false,
+      options: [
+        { value: "cheese", label: "チーズ" },
+        { value: "egg", label: "温玉" },
+      ],
+    },
+    party_size: {
+      type: "number",
+      label: "割り勘する人数",
+      visibility: "public",
+      required: false,
+      min: 1,
+      max: 20,
+      unit: "人",
+    },
+  },
+  ui: {
+    root: "form",
+    elements: {
+      form: { type: "Stack", props: {}, children: ["attendance", "order"] },
+      attendance: { type: "SlotChoiceButtons", props: { value: bind("attendance") } },
+      order: {
+        type: "Section",
+        props: { title: "注文内容" },
+        children: ["curry", "spice", "toppings", "total", "party_size", "per_person"],
+        visible: { $state: "/attendance", anySlot: "yes" },
+      },
+      curry: { type: "Select", props: { value: bind("curry") } },
+      spice: { type: "Select", props: { value: bind("spice") } },
+      toppings: { type: "CheckboxGroup", props: { value: bind("toppings") } },
+      total: {
+        type: "ComputedValue",
+        props: { label: "合計", value: { $computed: "/total" }, unit: "円" },
+      },
+      party_size: { type: "NumberInput", props: { value: bind("party_size") } },
+      per_person: {
+        type: "ComputedValue",
+        props: { label: "1人あたり", value: { $computed: "/per_person" }, unit: "円" },
+      },
+    },
+  },
+  pricing: {
+    currency: "JPY",
+    amounts: {
+      curry: { chicken: 850, keema: 900, vegetable: 800 },
+      spice: { "1": 0, "2": 0, "3": 0, "4": 0, "5": 100, "6": 100, "7": 100 },
+      toppings: { cheese: 100, egg: 120 },
+    },
+  },
+  computed: {
+    total: { expr: orderTotal, decimalPlaces: 0 },
+    per_person: {
+      expr: { op: "divide", args: [orderTotal, { field: "party_size" }] },
+      decimalPlaces: 0,
+    },
+  },
+};
+
 export type FormTemplate = { id: string; name: string; description: string; form: FormDefinition };
 
 /** Templates offered on the create page and to AI (all pass `validateForm`). */
@@ -171,5 +280,11 @@ export const FORM_TEMPLATES: readonly FormTemplate[] = [
     name: "参加形式",
     description: "○△×に加えてオンライン・会場を聞く",
     form: format,
+  },
+  {
+    id: "curry-lunch",
+    name: "カレーランチ（合計金額）",
+    description: "注文と価格から合計・1人あたりを計算する（JSONで編集）",
+    form: CURRY_LUNCH_FORM,
   },
 ];

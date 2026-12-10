@@ -16,3 +16,18 @@ export const MAX_REQUEST_BYTES = 32768;
 export const MAX_SLOT_ID_LENGTH = 16;
 export const SLOT_ID_PATTERN = /^[a-z][A-Za-z0-9_-]{0,15}$/;
 export const NUMBER_LIMIT = 1_000_000;
+
+/** Computed values (form version 2, R23). */
+export const MAX_COMPUTED = 10;
+export const MAX_DECIMAL_PLACES = 6;
+/** Prices are whole yen from 0 to this. */
+export const MAX_PRICE = 1_000_000;
+/** Absolute value of an integer literal in an expression. */
+export const MAX_LITERAL = 1_000_000;
+/** Expression nesting (the root counts as 1) and node count per computed value. */
+export const MAX_EXPR_DEPTH = 8;
+export const MAX_EXPR_NODES = 32;
+/** Bits of a reduced numerator or denominator after every operation. */
+export const MAX_RATIONAL_BITS = 128;
+/** Absolute value of a rounded result. */
+export const MAX_COMPUTED_ABS = 1_000_000_000_000;

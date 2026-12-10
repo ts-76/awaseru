@@ -68,6 +68,7 @@ describe("定義の検証：受け付けるもの", () => {
       "five-scale",
       "attendance",
       "format",
+      "curry-lunch",
     ]);
     for (const t of FORM_TEMPLATES) {
       const r = validateForm(t.form);
@@ -99,7 +100,7 @@ describe("定義の検証：受け付けるもの", () => {
     expect(r.form.fields.availability!.required).toBe(true);
     expect(r.form.fields.format!.required).toBe(false);
     expect(r.form.fields.memo).toMatchObject({ multiline: false });
-    expect(Object.keys(CATALOG)).toHaveLength(13);
+    expect(Object.keys(CATALOG)).toHaveLength(14);
   });
   it("constructor・toString などの id と値を通常の名前として扱う", () => {
     const def = base();
@@ -132,7 +133,9 @@ describe("定義の検証：受け付けるもの", () => {
 describe("定義の検証：拒否するもの", () => {
   it("JSONでない・version違い・未知のキー", () => {
     rejects(undefined, /JSON/);
-    rejects({ ...base(), version: 2 }, /version/);
+    rejects({ ...base(), version: 3 }, /version/);
+    // Version 2 needs computed values (R23); version 1 keeps its schema.
+    rejects({ ...base(), version: 2 }, /computed/);
     rejects({ ...base(), extra: 1 }, /extra/);
     const el = base();
     el.ui.elements.format.on = { press: { action: "x" } };

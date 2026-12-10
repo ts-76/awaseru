@@ -3,7 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { SchedulingService } from "../server/service";
 import { createSchema, hash, keySchema, responseSchema } from "../server/rules";
 import { MAX_SLOTS } from "../server/limits";
-import { FORM_TEMPLATES, STANDARD_FORM, summarize } from "../shared/form";
+import { CURRY_LUNCH_FORM, FORM_TEMPLATES, STANDARD_FORM, summarize } from "../shared/form";
 import { readFileSync, readdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1165,5 +1165,224 @@ describe("候補の追加・削除（U7）", () => {
     await expect(service.readOwn(p.id, crypto.randomUUID(), r.editKey)).rejects.toMatchObject({
       status: 404,
     });
+  });
+});
+
+describe("計算項目（U10・R23）", () => {
+  const S0 = "2026-11-01T12:00:00+09:00",
+    S1 = "2026-11-02T12:00:00+09:00",
+    S2 = "2026-11-03T12:00:00+09:00";
+  const order = (extra: Record<string, unknown> = {}) => ({
+    attendance: { s0: "yes", s1: "no" },
+    curry: "keema",
+    spice: "5",
+    toppings: ["egg"],
+    ...extra,
+  });
+  const answer = (values: unknown, editKey = secret()) => ({
+    name: "花子",
+    comment: "",
+    values,
+    pollRevision: 0,
+    editKey,
+    idempotencyKey: crypto.randomUUID(),
+  });
+  it("回答から合計・1人あたりを計算し、元の値だけをD1に保存する（C8）", async () => {
+    const b = { ...create(), form: CURRY_LUNCH_FORM },
+      p = await service.create(b);
+    expect(p.form).toEqual(JSON.parse(JSON.stringify(CURRY_LUNCH_FORM)));
+    const four = await service.submit(p.id, answer(order({ spice: "4" })));
+    expect(four.ownResponse.computed).toEqual({
+      total: { status: "ok", value: "1020" },
+      per_person: { status: "unavailable" },
+    });
+    const key = secret();
+    const five = await service.submit(p.id, answer(order({ party_size: 2 }), key));
+    expect(five.ownResponse.computed).toEqual({
+      total: { status: "ok", value: "1120" },
+      per_person: { status: "ok", value: "560" },
+    });
+    const raw = database
+      .prepare("SELECT answers FROM responses WHERE id = ?")
+      .get(five.responseId) as { answers: string };
+    expect(JSON.parse(raw.answers)).toEqual({ v: 2, values: order({ party_size: 2 }) });
+    expect(raw.answers).not.toMatch(/1120|560|total/);
+    // Shared, organizer, own read and MCP views agree.
+    const shared = await service.get(p.id);
+    expect(shared.responses.map((r) => r.computed)).toEqual([
+      four.ownResponse.computed,
+      five.ownResponse.computed,
+    ]);
+    expect((await service.organizerView(p.id, b.adminKey)).responses[1]!.computed).toEqual(
+      five.ownResponse.computed,
+    );
+    expect((await service.readOwn(p.id, five.responseId, key)).ownResponse.computed).toEqual(
+      five.ownResponse.computed,
+    );
+    expect((await service.mcpView(p.id)).poll.responses[1]!.computed).toEqual(
+      five.ownResponse.computed,
+    );
+    // Absence: no order, no result.
+    const absent = await service.submit(p.id, answer({ attendance: { s0: "no", s1: "no" } }));
+    expect(absent.ownResponse.computed).toEqual({});
+    // Edit recomputes.
+    const edited = await service.update(
+      p.id,
+      five.responseId,
+      {
+        name: "花子",
+        comment: "",
+        values: order({ spice: "4", party_size: 2 }),
+        pollRevision: 0,
+        revision: 0,
+      },
+      key,
+    );
+    expect(edited.ownResponse.computed).toEqual({
+      total: { status: "ok", value: "1020" },
+      per_person: { status: "ok", value: "510" },
+    });
+  });
+  it("計算IDの偽装・必須欠落・0除算は422で保存しない", async () => {
+    const form = JSON.parse(JSON.stringify(CURRY_LUNCH_FORM));
+    // Divide by (party_size - 2): a party of two divides by zero.
+    form.computed.per_person.expr.args[1] = {
+      op: "subtract",
+      args: [{ field: "party_size" }, { literal: 2 }],
+    };
+    const p = await service.create({ ...create(), form });
+    const before = snapshot();
+    await expect(service.submit(p.id, answer(order({ total: "0" })))).rejects.toMatchObject({
+      status: 422,
+    });
+    await expect(
+      service.submit(p.id, { ...answer(order()), computed: { total: "0" } }),
+    ).rejects.toMatchObject({ status: 422 });
+    await expect(service.submit(p.id, answer(order({ curry: undefined })))).rejects.toMatchObject({
+      status: 422,
+      message: expect.stringContaining("カレーの種類"),
+    });
+    await expect(service.submit(p.id, answer(order({ party_size: 2 })))).rejects.toMatchObject({
+      status: 422,
+      code: "invalid_computed",
+      message: expect.stringContaining("「1人あたり」を計算できません"),
+    });
+    expect(snapshot()).toBe(before);
+    expect(
+      (await service.submit(p.id, answer(order({ party_size: 3 })))).ownResponse.computed,
+    ).toEqual({
+      total: { status: "ok", value: "1120" },
+      per_person: { status: "ok", value: "1120" },
+    });
+  });
+  it("主催者限定の計算は共有・権限のないMCPに出さず、候補変更後の計算エラーも取得は200のまま", async () => {
+    const r = {
+      version: 2,
+      fields: {
+        availability: STANDARD_FORM.fields.availability,
+        meal: {
+          type: "singleChoice",
+          label: "食事",
+          visibility: "public",
+          required: true,
+          options: [
+            { value: "a", label: "A" },
+            { value: "b", label: "B" },
+          ],
+        },
+        seats: {
+          type: "singleChoice",
+          label: "席",
+          visibility: "organizer",
+          options: [
+            { value: "one", label: "1席" },
+            { value: "two", label: "2席" },
+          ],
+        },
+      },
+      ui: {
+        root: "root",
+        elements: {
+          root: { type: "Stack", props: {}, children: ["availability", "meal", "box", "unit"] },
+          availability: {
+            type: "SlotChoiceButtons",
+            props: { value: { $bindState: "/availability" } },
+          },
+          meal: { type: "Select", props: { value: { $bindState: "/meal" } } },
+          box: {
+            type: "Section",
+            props: { title: "席" },
+            children: ["seats"],
+            visible: { $state: "/availability", anySlot: "yes" },
+          },
+          seats: { type: "RadioGroup", props: { value: { $bindState: "/seats" } } },
+          unit: {
+            type: "ComputedValue",
+            props: { label: "SECRET_LABEL", value: { $computed: "/per_seat" }, unit: "円" },
+          },
+        },
+      },
+      pricing: {
+        currency: "JPY",
+        amounts: { meal: { a: 1000, b: 1200 }, seats: { one: 1, two: 2 } },
+      },
+      computed: {
+        per_seat: {
+          expr: {
+            op: "divide",
+            args: [{ selectedPrice: "meal" }, { selectedPrice: "seats", ifHidden: 0 }],
+          },
+          decimalPlaces: 0,
+        },
+      },
+    };
+    const b = { ...create(), slots: [S0, S1], form: r },
+      p = await service.create(b);
+    const key = secret();
+    const saved = await service.submit(p.id, {
+      ...answer({ availability: { s0: "yes", s1: "no" }, meal: "a", seats: "two" }, key),
+    });
+    expect(saved.ownResponse.computed).toEqual({ per_seat: { status: "ok", value: "500" } });
+    expect(saved.poll.responses[0]!.computed).toEqual({});
+    // The definition (labels, expressions) is public; results are not.
+    expect(JSON.stringify((await service.get(p.id)).responses)).not.toMatch(/500|per_seat|seats/);
+    // MCP: another user gets the shared view; the owner gets the organizer view.
+    const other = new SchedulingService(adapter, "someone-else");
+    expect(await other.mcpView(p.id)).toMatchObject({ access: "public" });
+    expect((await other.mcpView(p.id)).poll.responses[0]!.computed).toEqual({});
+    expect((await service.mcpView(p.id)).poll.responses[0]!.computed).toEqual({
+      per_seat: { status: "ok", value: "500" },
+    });
+    // A private failure is rejected without its name or cause.
+    await expect(
+      service.submit(p.id, answer({ availability: { s0: "no", s1: "no" }, meal: "a" })),
+    ).rejects.toMatchObject({
+      status: 422,
+      message: "計算できない項目があります。入力内容を確認してください。",
+    });
+    // Removing the only ○ slot hides the seats: the stored answer now divides by zero.
+    await service.slots(
+      p.id,
+      { slots: [{ id: "s1", start: S1 }, { start: S2 }], revision: 0 },
+      b.adminKey,
+    );
+    const shared = await service.get(p.id);
+    expect(shared.responses[0]!.computed).toEqual({});
+    expect(JSON.stringify(shared.responses)).not.toMatch(/error|500|per_seat/);
+    const organizer = await service.organizerView(p.id, b.adminKey);
+    expect(organizer.responses[0]!.computed).toEqual({ per_seat: { status: "error" } });
+    expect(organizer.responses[0]!.values).toEqual({ availability: { s1: "no" }, meal: "a" });
+    expect((await service.readOwn(p.id, saved.responseId, key)).ownResponse.computed).toEqual({
+      per_seat: { status: "error" },
+    });
+    // The stored raw values are untouched.
+    const raw = database.prepare("SELECT answers FROM responses").get() as { answers: string };
+    expect(JSON.parse(raw.answers).values.seats).toBe("two");
+  });
+  it("version 1 の日程と旧形式の回答は computed を持たず従来どおり", async () => {
+    const p = await service.create(create());
+    const saved = await service.submit(p.id, response());
+    expect(saved.ownResponse).not.toHaveProperty("computed");
+    expect((await service.get(p.id)).responses[0]).not.toHaveProperty("computed");
   });
 });

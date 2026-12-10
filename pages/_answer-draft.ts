@@ -1,4 +1,6 @@
 import {
+  computeAll,
+  computedErrors,
   normalizeAnswer,
   primaryFieldId,
   type AnswerValues,
@@ -123,15 +125,19 @@ export function draftValues(form: FormDefinition, draft: Draft): Record<string, 
 }
 
 /**
- * The same check the server runs (R19) on the current slots; on success the
- * values to send (hidden fields dropped, text trimmed).
+ * The current draft is checked with the same normalization and arithmetic
+ * rules as submission (R19, R23). On success only the raw answer values
+ * are sent to the server, which checks them again.
  */
 export function checkDraft(
   form: FormDefinition,
   slotIds: readonly string[],
   draft: Draft,
 ): NormalizeResult {
-  return normalizeAnswer(form, slotIds, draftValues(form, draft));
+  const checked = normalizeAnswer(form, slotIds, draftValues(form, draft));
+  if (!checked.ok || form.version === 1) return checked;
+  const errors = computedErrors(form, computeAll(form, slotIds, checked.values));
+  return errors.length ? { ok: false, errors } : checked;
 }
 
 /** Fields only the organizer and the respondent may read (R20). */

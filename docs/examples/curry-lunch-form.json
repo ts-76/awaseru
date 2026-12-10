@@ -1,0 +1,262 @@
+{
+  "version": 2,
+  "fields": {
+    "attendance": {
+      "type": "perSlot.choice",
+      "label": "参加できますか",
+      "visibility": "public",
+      "required": true,
+      "options": [
+        {
+          "value": "yes",
+          "label": "参加する",
+          "score": 1
+        },
+        {
+          "value": "no",
+          "label": "参加しない",
+          "score": 0
+        }
+      ]
+    },
+    "curry": {
+      "type": "singleChoice",
+      "label": "カレーの種類",
+      "visibility": "public",
+      "required": true,
+      "options": [
+        {
+          "value": "chicken",
+          "label": "チキンカレー"
+        },
+        {
+          "value": "keema",
+          "label": "キーマカレー"
+        },
+        {
+          "value": "vegetable",
+          "label": "野菜カレー"
+        }
+      ]
+    },
+    "spice": {
+      "type": "singleChoice",
+      "label": "辛さ",
+      "visibility": "public",
+      "required": true,
+      "options": [
+        {
+          "value": "1",
+          "label": "1辛"
+        },
+        {
+          "value": "2",
+          "label": "2辛"
+        },
+        {
+          "value": "3",
+          "label": "3辛"
+        },
+        {
+          "value": "4",
+          "label": "4辛"
+        },
+        {
+          "value": "5",
+          "label": "5辛"
+        },
+        {
+          "value": "6",
+          "label": "6辛"
+        },
+        {
+          "value": "7",
+          "label": "7辛"
+        }
+      ]
+    },
+    "toppings": {
+      "type": "multiChoice",
+      "label": "トッピング",
+      "visibility": "public",
+      "required": false,
+      "options": [
+        {
+          "value": "cheese",
+          "label": "チーズ"
+        },
+        {
+          "value": "egg",
+          "label": "温玉"
+        }
+      ]
+    },
+    "party_size": {
+      "type": "number",
+      "label": "割り勘する人数",
+      "visibility": "public",
+      "required": false,
+      "min": 1,
+      "max": 20,
+      "unit": "人"
+    }
+  },
+  "ui": {
+    "root": "form",
+    "elements": {
+      "form": {
+        "type": "Stack",
+        "props": {},
+        "children": ["attendance", "order"]
+      },
+      "attendance": {
+        "type": "SlotChoiceButtons",
+        "props": {
+          "value": {
+            "$bindState": "/attendance"
+          }
+        }
+      },
+      "order": {
+        "type": "Section",
+        "props": {
+          "title": "注文内容"
+        },
+        "children": ["curry", "spice", "toppings", "total", "party_size", "per_person"],
+        "visible": {
+          "$state": "/attendance",
+          "anySlot": "yes"
+        }
+      },
+      "curry": {
+        "type": "Select",
+        "props": {
+          "value": {
+            "$bindState": "/curry"
+          }
+        }
+      },
+      "spice": {
+        "type": "Select",
+        "props": {
+          "value": {
+            "$bindState": "/spice"
+          }
+        }
+      },
+      "toppings": {
+        "type": "CheckboxGroup",
+        "props": {
+          "value": {
+            "$bindState": "/toppings"
+          }
+        }
+      },
+      "total": {
+        "type": "ComputedValue",
+        "props": {
+          "label": "合計",
+          "value": {
+            "$computed": "/total"
+          },
+          "unit": "円"
+        }
+      },
+      "party_size": {
+        "type": "NumberInput",
+        "props": {
+          "value": {
+            "$bindState": "/party_size"
+          }
+        }
+      },
+      "per_person": {
+        "type": "ComputedValue",
+        "props": {
+          "label": "1人あたり",
+          "value": {
+            "$computed": "/per_person"
+          },
+          "unit": "円"
+        }
+      }
+    }
+  },
+  "pricing": {
+    "currency": "JPY",
+    "amounts": {
+      "curry": {
+        "chicken": 850,
+        "keema": 900,
+        "vegetable": 800
+      },
+      "spice": {
+        "1": 0,
+        "2": 0,
+        "3": 0,
+        "4": 0,
+        "5": 100,
+        "6": 100,
+        "7": 100
+      },
+      "toppings": {
+        "cheese": 100,
+        "egg": 120
+      }
+    }
+  },
+  "computed": {
+    "total": {
+      "expr": {
+        "op": "add",
+        "args": [
+          {
+            "selectedPrice": "curry"
+          },
+          {
+            "op": "add",
+            "args": [
+              {
+                "selectedPrice": "spice"
+              },
+              {
+                "selectedPrice": "toppings"
+              }
+            ]
+          }
+        ]
+      },
+      "decimalPlaces": 0
+    },
+    "per_person": {
+      "expr": {
+        "op": "divide",
+        "args": [
+          {
+            "op": "add",
+            "args": [
+              {
+                "selectedPrice": "curry"
+              },
+              {
+                "op": "add",
+                "args": [
+                  {
+                    "selectedPrice": "spice"
+                  },
+                  {
+                    "selectedPrice": "toppings"
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "field": "party_size"
+          }
+        ]
+      },
+      "decimalPlaces": 0
+    }
+  }
+}

@@ -16,6 +16,10 @@ import {
 import {
   STANDARD_FORM,
   answerReader,
+  computeAll,
+  computedErrors,
+  computedScopes,
+  projectComputed,
   encodeAnswer,
   legacyAnswersToValues,
   normalizeAnswer,
@@ -23,6 +27,7 @@ import {
   resolveSlotIds,
   validateForm,
   type AnswerValues,
+  type ComputedResults,
   type FormDefinition,
   type Viewer,
 } from "../shared/form";
@@ -60,7 +65,10 @@ type ResponseRow = {
  * for the shipped calendar UI and WebMCP: the primary field's option value per
  * slot, aligned with `slots` (`""` for a slot without an answer). `values` holds
  * every field the viewer may read, keyed by field ID (primary values keyed by
- * slot ID).
+ * slot ID). `computed` (form version 2 only, R23) holds the results computed
+ * now from the stored raw values with the current slots and conditions:
+ * results that do not apply and results the viewer may not read are absent,
+ * and errors never carry their cause.
  */
 export type ResponseView = {
   id: string;
@@ -68,6 +76,7 @@ export type ResponseView = {
   comment: string;
   answers: string[];
   values: AnswerValues;
+  computed?: ComputedResults;
   revision: number;
 };
 /**
@@ -96,6 +105,7 @@ type PollContext = {
   slots: string[];
   slotIds: string[];
   reader: ReturnType<typeof answerReader>;
+  scopes: ReturnType<typeof computedScopes>;
 };
 export type OwnedPoll = {
   id: string;
@@ -130,7 +140,13 @@ export class SchedulingService {
     const form = p.form === null ? STANDARD_FORM : (JSON.parse(p.form) as FormDefinition);
     const slots = JSON.parse(p.slots) as string[];
     const slotIds = resolveSlotIds(p.slot_ids, slots.length);
-    return { form, slots, slotIds, reader: answerReader(form, slotIds) };
+    return {
+      form,
+      slots,
+      slotIds,
+      reader: answerReader(form, slotIds),
+      scopes: computedScopes(form),
+    };
   }
   private pollStatement(id: string) {
     return this.db.prepare("SELECT * FROM polls WHERE id = ? AND status != 'deleted'").bind(id);
@@ -173,6 +189,13 @@ export class SchedulingService {
   ): ResponseView {
     const values = ctx.reader.read(row.answers);
     const primary = values[ctx.reader.primaryFieldId] as Record<string, string> | undefined;
+    // Computed on read from raw values only; never throws (errors become a status).
+    const computed = projectComputed(
+      ctx.form,
+      computeAll(ctx.form, ctx.slotIds, values),
+      viewer,
+      ctx.scopes,
+    );
     return {
       id: row.id,
       name: row.name,
@@ -181,6 +204,7 @@ export class SchedulingService {
         primary && Object.hasOwn(primary, slotId) ? primary[slotId]! : "",
       ),
       values: redactValues(ctx.form, values, viewer),
+      ...(computed ? { computed } : {}),
       revision: row.revision,
     };
   }
@@ -686,5 +710,9 @@ function answerValues(ctx: PollContext, b: AnswerInput): AnswerValues {
   }
   const result = normalizeAnswer(ctx.form, ctx.slotIds, input);
   if (!result.ok) throw new AppError(422, result.errors.join(" / "));
+  // Required fields are checked first; then computed values that apply must
+  // not fail (R23). Only raw values are stored; results are computed on read.
+  const failed = computedErrors(ctx.form, computeAll(ctx.form, ctx.slotIds, result.values));
+  if (failed.length) throw new AppError(422, failed.join(" / "), "invalid_computed");
   return result.values;
 }

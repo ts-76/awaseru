@@ -2595,3 +2595,35 @@ td.answer.custom {
   padding: 11px 14px;
   background-image: none;
 }
+
+/* Computed values (R23): read-only results inside the answer form. */
+.computed-value {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 12px;
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-control);
+  background: var(--main-tint);
+}
+.computed-value .computed-label {
+  font-weight: 600;
+}
+.computed-value output strong {
+  font-size: 18px;
+  font-variant-numeric: tabular-nums;
+}
+.computed-value .computed-pending {
+  color: var(--text-muted);
+  font-size: 14px;
+}
+.computed-value .computed-error {
+  color: var(--danger);
+  font-size: 14px;
+}
+.computed-cell {
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
