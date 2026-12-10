@@ -33,13 +33,13 @@
     "@secretlint/secretlint-rule-preset-recommend": "13.1.0",
     "@types/react": "^19.2.14",
     "@types/react-dom": "^19.2.3",
-    "@void/react": "1.5.0",
+    "@void/react": "1.13.1",
     "oxc-transform-react": "^0.157.0",
     "secretlint": "13.1.0",
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@^1.5.0",
     "vite-plus": "^1.5.0",
-    "void": "1.5.0",
+    "void": "1.13.1",
     "wrangler": "4.158.0"
   },
   "overrides": {
