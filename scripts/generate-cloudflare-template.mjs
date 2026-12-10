@@ -12,6 +12,7 @@ const sources = [
   "routes",
   "middleware",
   "server",
+  "shared",
   "db",
   "env.ts",
   "void.config.ts",
@@ -33,7 +34,7 @@ function collect(source, destination) {
 }
 for (const source of sources) {
   const path = join(root, source);
-  if (["pages", "routes", "middleware", "server", "db"].includes(source))
+  if (["pages", "routes", "middleware", "server", "shared", "db"].includes(source))
     collect(path, join("app", source));
   else add(join("app", source), readFileSync(path));
 }
