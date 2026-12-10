@@ -662,6 +662,7 @@ tbody td.answer .answer-mark {
 }
 .admin-panel {
   max-width: 440px;
+  margin-bottom: 40px;
 }
 .admin-share {
   margin-top: 20px;
@@ -1010,7 +1011,8 @@ tbody td.answer .answer-mark {
     padding: 10px 0;
   }
   .answer-form,
-  .results {
+  .results,
+  .admin-panel {
     margin-bottom: 28px;
   }
   table {

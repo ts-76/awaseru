@@ -672,10 +672,6 @@ export default function PollPage({ id }: Props) {
           </table>
         </div>
       </section>
-      <section className="share-section">
-        <h2>参加リンク</h2>
-        <Copy value={share} label="参加URL" />
-      </section>
       {canManage && (
         <aside className="admin-panel">
           <h2>主催者の操作</h2>
@@ -742,6 +738,10 @@ export default function PollPage({ id }: Props) {
           )}
         </aside>
       )}
+      <section className="share-section">
+        <h2>参加リンク</h2>
+        <Copy value={share} label="参加URL" />
+      </section>
     </main>
   );
 }
