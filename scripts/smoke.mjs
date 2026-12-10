@@ -51,6 +51,7 @@ if (!createAssertion || !mcpAssertion) {
     "/api/create/polls/claim",
     "/api/create/polls/" + randomUUID(),
     "/api/create/polls/" + randomUUID() + "/organizer-view",
+    "/api/create/polls/" + randomUUID() + "/slots",
     "/api/create/session",
     "/%63reate",
     "/api/create",
@@ -100,6 +101,14 @@ if (!createAssertion || !mcpAssertion) {
   await api(`/api/polls/${missing}/organizer-view`, "POST", {}, key(), 404);
   await api(`/api/polls/${missing}/responses/${randomUUID()}/read`, "POST", {}, key(), 404);
   ok("主催者表示・本人取得の新経路は存在しない日程で404（no-store）", "R20");
+  await api(
+    `/api/polls/${missing}/slots`,
+    "PUT",
+    { slots: [{ start: "2026-11-03T12:00:00+09:00" }], revision: 0 },
+    key(),
+    404,
+  );
+  ok("候補編集の管理キー経路は存在しない日程で404（no-store）", "R22");
   console.log(
     "Authenticated create/MCP operations not run: real Access assertions required. No authentication bypass is enabled.",
   );
@@ -312,6 +321,25 @@ const fown = await api(
 );
 assert.equal(fown.ownResponse.values.note, hidden);
 ok("回答フォームの非公開値は共有APIに出ず、管理キー・所有者・本人だけが取得", "C7 R19 R20");
+const slotEdit = {
+  slots: [{ id: "s1", start: fb.slots[1] }, { start: "2026-11-05T12:00:00+09:00" }],
+  revision: 0,
+};
+await api(`/api/polls/${fp.id}/slots`, "PUT", slotEdit, key(), 403);
+await api(`/api/polls/${fp.id}/slots`, "PUT", { ...slotEdit, revision: 1 }, fb.adminKey, 409);
+const fe = await api(`/api/polls/${fp.id}/slots`, "PUT", slotEdit, fb.adminKey);
+assert.equal(fe.slotIds[0], "s1");
+assert.deepEqual(fe.responses[0].answers, ["no", ""]);
+assert.equal(fe.responses[0].values.note, hidden);
+await api(`/api/create/polls/${fp.id}/slots`, "PUT", slotEdit, undefined, 409);
+await api(
+  `/api/polls/${fp.id}/responses`,
+  "POST",
+  { ...fr, idempotencyKey: randomUUID() },
+  undefined,
+  409,
+);
+ok("候補の削除・追加後は新候補が未回答、古いrevisionの候補編集と回答は409", "C6 R22");
 const unauth = await fetch(base + "/mcp", {
   method: "POST",
   headers: { "Content-Type": "application/json" },

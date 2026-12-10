@@ -10,6 +10,7 @@ import {
   updateSchema,
   stateSchema,
   keySchema,
+  slotsUpdateSchema,
 } from "../server/rules";
 import { answerJsonSchema } from "../shared/form";
 const handler = defineHandler(async (c) => {
@@ -90,6 +91,18 @@ const handler = defineHandler(async (c) => {
       inputSchema: stateSchema.extend({ id: z.string().uuid(), adminKey: keySchema }),
     },
     ({ id, adminKey, ...b }) => output(() => service.state(id, b, adminKey)),
+  );
+  server.registerTool(
+    "update_slots",
+    {
+      description:
+        "open・closedの日程の候補を追加・削除（finalizedは不可）。この日程の所有者本人か、正しいadminKeyを渡した時だけ実行できる（誤ったadminKeyや別の利用者は403）。slotsは変更後の候補の全体を並び順どおりに指定。残す候補はget_pollのslotIdsのidと、保存済みと同じstart（とend）を付ける。idのない候補は新しい候補で、既存の回答者には未回答になる。時刻の変更は削除と追加として扱う。開始のみの日程はstartだけ、開始終了の日程は全候補にend（同日で開始より後）が必要。候補は1〜30件、開始日時の重複は不可。削除した候補の回答は集計と表示から外れ、別の候補へ引き継がない。revisionはget_pollの最新値で、古いと409。戻り値は主催者向けの日程（主催者のみの項目を含む）。",
+      inputSchema: slotsUpdateSchema.extend({
+        id: z.string().uuid(),
+        adminKey: keySchema.optional(),
+      }),
+    },
+    ({ id, adminKey, ...b }) => output(() => service.mcpSlots(id, b, adminKey)),
   );
   const transport = new WebStandardStreamableHTTPServerTransport({
     sessionIdGenerator: undefined,

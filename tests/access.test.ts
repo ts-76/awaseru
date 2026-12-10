@@ -32,6 +32,8 @@ import { POST as mcpRoute } from "../routes/mcp";
 import { POST as organizerViewRoute } from "../routes/api/polls/[id]/organizer-view";
 import { GET as ownerOrganizerViewRoute } from "../routes/api/create/polls/[id]/organizer-view";
 import { POST as readOwnRoute } from "../routes/api/polls/[id]/responses/[responseId]/read";
+import { PUT as slotsRoute } from "../routes/api/polls/[id]/slots";
+import { PUT as ownerSlotsRoute } from "../routes/api/create/polls/[id]/slots";
 import { FORM_TEMPLATES } from "../shared/form";
 const config = {
   ACCESS_OWNER_EMAIL: "owner@example.com",
@@ -122,8 +124,24 @@ beforeEach(() => {
             meta: { changes: Number(database.prepare(sql).run(...(params as [])).changes) },
           };
         },
+        /** Synchronous read used by `batch`. */
+        rows() {
+          return database.prepare(sql).all(...(params as []));
+        },
       };
       return statement;
+    },
+    // D1 runs a batch as one transaction; reads in it share one snapshot.
+    async batch(statements: { rows(): unknown[] }[]) {
+      database.exec("BEGIN");
+      try {
+        const results = statements.map((s) => ({ results: s.rows() }));
+        database.exec("COMMIT");
+        return results;
+      } catch (e) {
+        database.exec("ROLLBACK");
+        throw e;
+      }
     },
   };
   app = new Hono<CloudEnv>();
@@ -158,6 +176,8 @@ beforeEach(() => {
   app.post("/api/polls/:id/organizer-view", handler(organizerViewRoute));
   app.get("/api/create/polls/:id/organizer-view", handler(ownerOrganizerViewRoute));
   app.post("/api/polls/:id/responses/:responseId/read", handler(readOwnRoute));
+  app.put("/api/polls/:id/slots", handler(slotsRoute));
+  app.put("/api/create/polls/:id/slots", handler(ownerSlotsRoute));
   app.all("/mcp", handler(mcpRoute));
 });
 afterEach(() => database.close());
@@ -380,7 +400,7 @@ describe("Cloudflare Access origin boundary with real RSA signed fixtures", () =
       ).status,
     ).toBe(401);
   });
-  it("isolates browser and MCP audiences, initializes real SDK and lists five tools", async () => {
+  it("isolates browser and MCP audiences, initializes real SDK and lists six tools", async () => {
     expect((await request("/mcp", await signed(), { method: "POST" })).status).toBe(401);
     const token = await signed({ aud: config.ACCESS_MCP_AUD });
     expect((await create(token)).status).toBe(401);
@@ -412,6 +432,7 @@ describe("Cloudflare Access origin boundary with real RSA signed fixtures", () =
       "set_poll_state",
       "submit_response",
       "update_response",
+      "update_slots",
     ]);
     expect(count()).toBe(0);
     const input = { ...body(), slotEnds: ["2026-11-01T14:00:00+09:00"] };
@@ -1099,5 +1120,170 @@ describe("主催者のみの項目の経路ごとの認可（U6）", () => {
     });
     expect(legacyValue).not.toHaveProperty("ownResponse");
     expect(legacyValue).not.toHaveProperty("poll");
+  });
+});
+
+describe("候補の追加・削除の経路ごとの認可（U7）", () => {
+  const attendance = FORM_TEMPLATES.find((t) => t.id === "attendance")!.form;
+  const hidden = "SECRET-候補編集の非公開値";
+  const D1 = "2026-11-01T12:00:00+09:00",
+    D2 = "2026-11-02T12:00:00+09:00";
+  const put = (path: string, data: unknown, key?: string, token?: string, origin = true) =>
+    request(path, token, {
+      method: "PUT",
+      headers: {
+        ...(origin ? { Origin: "https://scheduler.example" } : { Origin: "https://evil.example" }),
+        "Content-Type": "application/json",
+        ...(key !== undefined ? { Authorization: `Bearer ${key}` } : {}),
+      },
+      body: JSON.stringify(data),
+    });
+  const mcp = async (sub: string, args: Record<string, unknown>, name = "update_slots") => {
+    const r = await request("/mcp", await signed({ aud: config.ACCESS_MCP_AUD, sub }), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "application/json, text/event-stream",
+      },
+      body: JSON.stringify({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      }),
+    });
+    return (await json(r)).result;
+  };
+  async function setup() {
+    const token = await signed(),
+      data = { ...body(), slots: [D1], form: attendance };
+    const poll = await json(await create(token, {}, data));
+    const editKey = secret();
+    const submitted = await request(`/api/polls/${poll.id}/responses`, undefined, {
+      method: "POST",
+      headers: { Origin: "https://scheduler.example", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "回答者",
+        comment: "",
+        values: { availability: { s0: "yes" }, guests: 1, dietary: hidden },
+        pollRevision: 0,
+        editKey,
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    });
+    expect(submitted.status).toBe(200);
+    return { token, data, poll, editKey, saved: await json(submitted) };
+  }
+  it("管理キー（Bearer）と所有者だけが候補を変更でき、偽装・別所有者・Origin違反・古いrevisionを拒否し保存値を保持", async () => {
+    const { token, data, poll, editKey } = await setup();
+    const keyed = `/api/polls/${poll.id}/slots`,
+      owned = `/api/create/polls/${poll.id}/slots`;
+    const edit = { slots: [{ id: "s0", start: D1 }, { start: D2 }], revision: 0 };
+    const before = snapshot();
+    for (const r of [
+      await put(keyed, edit),
+      await put(keyed, edit, secret()),
+      await put(keyed, edit, editKey),
+      await put(keyed, edit, undefined, token),
+      await put(owned, edit, undefined, await signed({ sub: "other" })),
+    ])
+      expect(r.status).toBe(403);
+    expect((await put(owned, edit)).status).toBe(401);
+    expect((await put(owned, edit, data.adminKey)).status).toBe(401);
+    expect(
+      (
+        await request(owned, undefined, {
+          method: "PUT",
+          headers: {
+            Origin: "https://scheduler.example",
+            "Content-Type": "application/json",
+            "Cf-Access-Authenticated-User-Email": "owner@example.com",
+          },
+          body: JSON.stringify(edit),
+        })
+      ).status,
+    ).toBe(401);
+    expect((await put(keyed, edit, data.adminKey, undefined, false)).status).toBe(403);
+    expect((await put(owned, edit, undefined, token, false)).status).toBe(403);
+    expect((await put(keyed, { ...edit, revision: 1 }, data.adminKey)).status).toBe(409);
+    expect((await put(owned, { ...edit, revision: 1 }, undefined, token)).status).toBe(409);
+    expect(
+      (await put(keyed, { ...edit, slots: [{ id: "s0", start: D2 }] }, data.adminKey)).status,
+    ).toBe(422);
+    expect(snapshot()).toBe(before);
+    const byKey = await put(keyed, edit, data.adminKey);
+    expect(byKey.status).toBe(200);
+    expect(byKey.headers.get("Cache-Control")).toBe("no-store");
+    const text = await byKey.text();
+    for (const k of [data.adminKey, editKey, "admin_hash", "edit_hash", "payload_hash"])
+      expect(text).not.toContain(k);
+    const changed = JSON.parse(text);
+    expect(changed).toMatchObject({ revision: 1, slots: [D1, D2] });
+    expect(changed.slotIds[0]).toBe("s0");
+    expect(changed.responses[0]).toMatchObject({ answers: ["yes", ""] });
+    expect(changed.responses[0].values.dietary).toBe(hidden);
+    const shared = await request(`/api/polls/${poll.id}`);
+    expect(await shared.text()).not.toContain(hidden);
+    const byOwner = await put(
+      owned,
+      { slots: [{ id: changed.slotIds[1], start: D2 }], revision: 1 },
+      undefined,
+      token,
+    );
+    expect(byOwner.status).toBe(200);
+    expect(byOwner.headers.get("Cache-Control")).toBe("no-store");
+    expect(await json(byOwner)).toMatchObject({
+      revision: 2,
+      slots: [D2],
+      slotIds: [changed.slotIds[1]],
+      responses: [{ answers: [""] }],
+    });
+    // Respondents with the old revision are asked to reload.
+    const stale = await request(`/api/polls/${poll.id}/responses`, undefined, {
+      method: "POST",
+      headers: { Origin: "https://scheduler.example", "Content-Type": "application/json" },
+      body: JSON.stringify({
+        name: "遅れた回答",
+        comment: "",
+        answers: ["yes"],
+        pollRevision: 0,
+        editKey: secret(),
+        idempotencyKey: crypto.randomUUID(),
+      }),
+    });
+    expect(stale.status).toBe(409);
+  });
+  it("MCPのupdate_slotsは所有者本人か正しいadminKeyだけが実行でき、それ以外は403で保存値を変えない", async () => {
+    const { data, poll } = await setup();
+    const edit = { id: poll.id, slots: [{ id: "s0", start: D1 }, { start: D2 }], revision: 0 };
+    const before = snapshot();
+    const other = await mcp("other", edit);
+    expect(other.isError).toBe(true);
+    expect(other.content[0].text).toMatch(/^403/);
+    const wrong = await mcp("owner", { ...edit, adminKey: secret() });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0].text).toMatch(/^403/);
+    const stale = await mcp("owner", { ...edit, revision: 3 });
+    expect(stale.content[0].text).toMatch(/^409/);
+    const invalid = await mcp("owner", { ...edit, slots: [{ start: D1 }, { start: D1 }] });
+    expect(invalid.isError).toBe(true);
+    expect(snapshot()).toBe(before);
+    const mine = await mcp("owner", edit);
+    expect(mine.isError).not.toBe(true);
+    const changed = JSON.parse(mine.content[0].text);
+    expect(changed).toMatchObject({ revision: 1, slots: [D1, D2] });
+    expect(changed.responses[0].values.dietary).toBe(hidden);
+    const keyed = await mcp("other", {
+      id: poll.id,
+      slots: [{ id: changed.slotIds[1], start: D2 }],
+      revision: 1,
+      adminKey: data.adminKey,
+    });
+    expect(keyed.isError).not.toBe(true);
+    expect(JSON.parse(keyed.content[0].text)).toMatchObject({ revision: 2, slots: [D2] });
+    const read = JSON.parse((await mcp("other", { id: poll.id }, "get_poll")).content[0].text);
+    expect(read.access).toBe("public");
+    expect(JSON.stringify(read)).not.toContain(hidden);
+    expect(read.valuesSchema.properties.availability.required).toEqual([changed.slotIds[1]]);
   });
 });

@@ -9,6 +9,7 @@ import {
   listCursorSchema,
   deleteSchema,
   ownerStateSchema,
+  slotsUpdateSchema,
   hash,
   parse,
 } from "./rules";
@@ -25,6 +26,7 @@ import {
   type FormDefinition,
   type Viewer,
 } from "../shared/form";
+import { planSlotChange } from "./slots";
 type PollRow = {
   id: string;
   owner_id: string | null;
@@ -130,14 +132,39 @@ export class SchedulingService {
     const slotIds = resolveSlotIds(p.slot_ids, slots.length);
     return { form, slots, slotIds, reader: answerReader(form, slotIds) };
   }
-  private async responseRows(id: string) {
-    const r = await this.db
-      .prepare(
-        "SELECT id,name,comment,answers,revision FROM responses WHERE poll_id = ? ORDER BY rowid",
-      )
-      .bind(id)
-      .all<Pick<ResponseRow, "id" | "name" | "comment" | "answers" | "revision">>();
-    return r.results;
+  private pollStatement(id: string) {
+    return this.db.prepare("SELECT * FROM polls WHERE id = ? AND status != 'deleted'").bind(id);
+  }
+  private ownRowStatement(id: string, rid: string) {
+    return this.db.prepare("SELECT * FROM responses WHERE id = ? AND poll_id = ?").bind(rid, id);
+  }
+  /**
+   * The poll row and its response rows read in one D1 batch (one transaction),
+   * so response rows written after a slot change are never paired with the old
+   * slot IDs. `extra` (e.g. one response row with its edit hash) joins the
+   * same snapshot. No retries: callers authorize on this snapshot and project
+   * it once.
+   */
+  private async snapshot(id: string, extra?: D1PreparedStatement) {
+    const [polls, rows, more] = await this.db.batch<Record<string, unknown>>([
+      this.pollStatement(id),
+      this.db
+        .prepare(
+          "SELECT id,name,comment,answers,revision FROM responses WHERE poll_id = ? ORDER BY rowid",
+        )
+        .bind(id),
+      ...(extra ? [extra] : []),
+    ]);
+    const p = polls?.results[0] as PollRow | undefined;
+    if (!p) throw new AppError(404, "この日程調整は見つかりません。");
+    return {
+      p,
+      rows: (rows?.results ?? []) as Pick<
+        ResponseRow,
+        "id" | "name" | "comment" | "answers" | "revision"
+      >[],
+      extra: more?.results[0] as ResponseRow | undefined,
+    };
   }
   private responseView(
     ctx: PollContext,
@@ -180,8 +207,8 @@ export class SchedulingService {
     };
   }
   private async load(id: string, viewer: Exclude<Viewer, "self">) {
-    const p = await this.poll(id);
-    return this.view(p, this.context(p), await this.responseRows(id), viewer);
+    const { p, rows } = await this.snapshot(id);
+    return this.view(p, this.context(p), rows, viewer);
   }
   /** Shared view: organizer-only values are removed (R20). */
   async get(id: string): Promise<PublicPoll> {
@@ -189,17 +216,18 @@ export class SchedulingService {
   }
   /** Organizer view with the management key (Bearer). */
   async organizerView(id: string, secret: string): Promise<PublicPoll> {
-    const p = await this.poll(id);
+    const { p, rows } = await this.snapshot(id);
+    // Authorized on the same snapshot before anything is projected.
     if (!secret || p.admin_hash !== (await hash(secret)))
       throw new AppError(403, "管理キーが正しくありません。");
-    return this.view(p, this.context(p), await this.responseRows(id), "organizer");
+    return this.view(p, this.context(p), rows, "organizer");
   }
   /** Organizer view for the signed-in owner. */
   async ownerView(id: string): Promise<PublicPoll> {
     const owner = this.owner(),
-      p = await this.poll(id);
+      { p, rows } = await this.snapshot(id);
     if (p.owner_id !== owner) throw new AppError(403, "この日程調整を管理する権限がありません。");
-    return this.view(p, this.context(p), await this.responseRows(id), "organizer");
+    return this.view(p, this.context(p), rows, "organizer");
   }
   /**
    * MCP read: a given management key must be correct and grants the organizer
@@ -211,39 +239,29 @@ export class SchedulingService {
   ): Promise<{ poll: PublicPoll; access: "organizer" | "public" }> {
     if (adminKey !== undefined)
       return { poll: await this.organizerView(id, adminKey), access: "organizer" };
-    const p = await this.poll(id);
+    const { p, rows } = await this.snapshot(id);
     const organizer = Boolean(this.ownerId) && p.owner_id === this.ownerId;
     return {
-      poll: this.view(
-        p,
-        this.context(p),
-        await this.responseRows(id),
-        organizer ? "organizer" : "public",
-      ),
+      poll: this.view(p, this.context(p), rows, organizer ? "organizer" : "public"),
       access: organizer ? "organizer" : "public",
     };
   }
   /** The respondent's own answer in full, authorized by its edit key (Bearer). */
   async readOwn(id: string, rid: string, secret: string) {
-    const p = await this.poll(id);
-    const r = await this.db
-      .prepare("SELECT * FROM responses WHERE id = ? AND poll_id = ?")
-      .bind(rid, id)
-      .first<ResponseRow>();
+    const { p, rows, extra: r } = await this.snapshot(id, this.ownRowStatement(id, rid));
     if (!r) throw new AppError(404, "回答が見つかりません。");
     if (!secret || r.edit_hash !== (await hash(secret)))
       throw new AppError(403, "回答の編集キーが正しくありません。");
     const ctx = this.context(p);
     return {
-      poll: this.view(p, ctx, await this.responseRows(id), "public"),
+      poll: this.view(p, ctx, rows, "public"),
       ownResponse: this.responseView(ctx, r, "self"),
     };
   }
   /** Shared view plus the respondent's own answer, after the caller proved the edit key. */
   private async saved(id: string, rid: string): Promise<SavedResponse> {
-    const p = await this.poll(id),
+    const { p, rows } = await this.snapshot(id),
       ctx = this.context(p),
-      rows = await this.responseRows(id),
       own = rows.find((r) => r.id === rid);
     if (!own) throw new AppError(404, "回答が見つかりません。");
     return {
@@ -536,6 +554,89 @@ export class SchedulingService {
         "state_changed",
       );
     return this.saved(id, rid);
+  }
+  /** Slot edit with the management key (Bearer). Returns the organizer view. */
+  async slots(id: string, input: unknown, secret: string): Promise<PublicPoll> {
+    const secretHash = secret ? await hash(secret) : "";
+    return this.changeSlots(id, input, { column: "admin_hash", value: secretHash }, (p) => {
+      if (!secret || p.admin_hash !== secretHash)
+        throw new AppError(403, "管理キーが正しくありません。");
+    });
+  }
+  /** Slot edit by the signed-in owner. Returns the organizer view. */
+  async ownerSlots(id: string, input: unknown): Promise<PublicPoll> {
+    const owner = this.owner();
+    return this.changeSlots(id, input, { column: "owner_id", value: owner }, (p) => {
+      if (p.owner_id !== owner) throw new AppError(403, "この日程調整を管理する権限がありません。");
+    });
+  }
+  /** MCP slot edit: a given management key must be correct; otherwise the stored owner. */
+  async mcpSlots(id: string, input: unknown, adminKey?: string): Promise<PublicPoll> {
+    return adminKey !== undefined ? this.slots(id, input, adminKey) : this.ownerSlots(id, input);
+  }
+  /**
+   * Adds and deletes slots of an open or closed poll (R22). Order: body (422),
+   * poll (404), authorization (403), revision and state (409), slot checks
+   * (422), then one guarded UPDATE that writes `slots`, `slot_ends` and
+   * `slot_ids` together and increments the revision. Stored answers are not
+   * rewritten: answers on deleted slots drop out on read, and new slots are
+   * unanswered. The higher revision rejects answers sent for the old slots.
+   */
+  private async changeSlots(
+    id: string,
+    input: unknown,
+    guard: { column: "admin_hash" | "owner_id"; value: string },
+    authorize: (p: PollRow) => void,
+  ): Promise<PublicPoll> {
+    const b = parse(slotsUpdateSchema, input),
+      p = await this.poll(id);
+    authorize(p);
+    if (p.revision !== b.revision)
+      throw new AppError(
+        409,
+        "候補または受付状態が変わりました。再読み込みして最新の候補を確認してください。",
+        "state_changed",
+      );
+    if (p.status !== "open" && p.status !== "closed")
+      throw new AppError(
+        409,
+        "確定した日程の候補は変更できません。確定を解除してから変更してください。",
+        "state_changed",
+      );
+    const slots = JSON.parse(p.slots) as string[];
+    const plan = planSlotChange(
+      {
+        slots,
+        slotEnds: p.slot_ends === null ? null : (JSON.parse(p.slot_ends) as string[]),
+        slotIds: resolveSlotIds(p.slot_ids, slots.length),
+      },
+      b.slots,
+    );
+    if (plan.changed) {
+      const changed = await this.db
+        .prepare(
+          "UPDATE polls SET slots=?,slot_ends=?,slot_ids=?,revision=revision+1 WHERE id=? AND revision=? AND status IN ('open','closed') AND (admin_hash=? OR owner_id=?)",
+        )
+        .bind(
+          JSON.stringify(plan.slots),
+          plan.slotEnds === null ? null : JSON.stringify(plan.slotEnds),
+          JSON.stringify(plan.slotIds),
+          id,
+          b.revision,
+          guard.column === "admin_hash" ? guard.value : null,
+          guard.column === "owner_id" ? guard.value : null,
+        )
+        .run();
+      if (!changed.meta.changes)
+        throw new AppError(
+          409,
+          "候補または受付状態が変わりました。再読み込みして最新の候補を確認してください。",
+          "state_changed",
+        );
+    }
+    // Authorized above; the admin hash and a set owner never change afterwards.
+    const { p: saved, rows } = await this.snapshot(id);
+    return this.view(saved, this.context(saved), rows, "organizer");
   }
   async state(id: string, input: unknown, secret: string) {
     const b = parse(stateSchema, input),
