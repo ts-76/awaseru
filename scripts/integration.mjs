@@ -14,11 +14,11 @@ await run("node_modules/.bin/void", ["db", "migrate"]);
 let server;
 let output = "";
 async function start() {
-  server = spawn(
-    "npm",
-    ["run", "dev", "--", "--host", "127.0.0.1", "--port", "5197", "--strictPort"],
-    { env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
-  );
+  server = spawn("pnpm", ["run", "dev", "--host", "127.0.0.1", "--port", "5197", "--strictPort"], {
+    env,
+    detached: true,
+    stdio: ["ignore", "pipe", "pipe"],
+  });
   for (const stream of [server.stdout, server.stderr])
     stream.on("data", (b) => {
       output = (output + b.toString()).slice(-10000);

@@ -3,7 +3,11 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "postinstall": "cd app && void prepare",
+    "lint": "vp lint app build.mjs",
+    "format": "vp fmt app build.mjs '!app/db/migrations/**'",
+    "format:check": "vp fmt --check app build.mjs '!app/db/migrations/**'",
+    "lint:secrets": "secretlint \"**/*\"",
+    "check": "pnpm run lint:secrets && pnpm run lint && pnpm run format:check && pnpm run build",
     "build": "node build.mjs",
     "deploy": "wrangler d1 migrations apply DB --remote --config wrangler.json && wrangler deploy --config wrangler.json"
   },
@@ -23,19 +27,12 @@
     "oxc-transform-react": "^0.157.0",
     "secretlint": "13.1.0",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@^1.5.0",
-    "vite-plus": "^1.5.0",
+    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.0",
+    "vite-plus": "1.5.0",
     "void": "1.13.1",
     "wrangler": "4.158.0"
   },
-  "overrides": {
-    "@cloudflare/config": {
-      "zod": "$zod"
-    },
-    "esbuild": "^0.28.2",
-    "undici": "^7.30.1",
-    "vite": "$vite"
-  },
+  "packageManager": "pnpm@12.21.0",
   "cloudflare": {
     "bindings": {
       "DB": {

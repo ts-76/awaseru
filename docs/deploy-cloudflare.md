@@ -6,10 +6,10 @@ Deploy to Cloudflareボタンは、`deploy/cloudflare` にある独立したテ�
 
 1. 元のリポジトリが公開されていることを確認し、READMEのDeploy to Cloudflareボタンを開きます。
 2. GitHubとCloudflareにログインし、複製先リポジトリ、Worker名、D1名を指定します。
-3. ビルドコマンドは `npm run build`、デプロイコマンドは `npm run deploy` を使います。Node.jsは `.node-version` に合わせて26を使います。
+3. ビルドコマンドは `pnpm run build`、デプロイコマンドは `pnpm run deploy` を使います。Node.jsは `.node-version` に合わせて26を使います。
 4. 配置後、以下の認証設定を行います。認証を設定するまで、日程の作成とMCPへのアクセスはできません。
 
-`npm run deploy` は `DB` というバインディング名でD1マイグレーションを適用してからWorkerを公開します。D1名を変更しても同じバインディングを使います。複製後の手動更新では、そのリポジトリで `npm ci`、`npm run build`、`npm run deploy` を実行します。テンプレートの配置には通常のアプリ用 `DEPLOY_*` は不要です。
+`pnpm run deploy` は `DB` というバインディング名でD1マイグレーションを適用してからWorkerを公開します。D1名を変更しても同じバインディングを使います。複製後の手動更新では、そのリポジトリで `pnpm install --frozen-lockfile`、`pnpm run build`、`pnpm run deploy` を実行します。テンプレートの配置には通常のアプリ用 `DEPLOY_*` は不要です。
 
 ## 認証を設定する
 
@@ -36,9 +36,9 @@ MCPの接続・利用手順は[アプリのREADME](https://github.com/ts-76/awas
 この節は `ts-76/awaseru` の保守者向けです。ボタンで複製したテンプレートには生成コマンドは含まれません。
 
 ```sh
-npm run template:generate
-npm run template:check
-npm run template:verify
+pnpm run template:generate
+pnpm run template:check
+pnpm run template:verify
 ```
 
 `template:generate` は許可したアプリのファイルだけを `deploy/cloudflare/app` にコピーし、テンプレート用のpackage.json・Wrangler設定・ロックファイルを出力します。`.env`、`void.lock.json`、ビルド結果、ローカル認証情報はコピーしません。生成先を直接編集せず、元のソースまたは `scripts/cloudflare-template` を編集して再生成します。

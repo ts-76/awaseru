@@ -19,19 +19,19 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 26
-          cache: npm
-      - run: npm ci --ignore-scripts
-      - run: npm run template:check
-      - run: npm run typecheck
-      - run: npm run fmt:check
-      - run: npm run lint
-      - run: npm test
-      - run: npm run template:verify
-      - run: npm run build
-      - run: npm run test:integration
+      - run: npm install --global --ignore-scripts pnpm@12.21.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run template:check
+      - run: pnpm run typecheck
+      - run: pnpm run fmt:check
+      - run: pnpm run lint
+      - run: pnpm run test
+      - run: pnpm run template:verify
+      - run: pnpm run build
+      - run: pnpm run test:integration
       - name: Verify Secretlint offline with synthetic data
         run: node .harness/security/verify-security-tools.mjs --project "$GITHUB_WORKSPACE" --linux-sudo
       - name: Scan project offline with Secretlint
         run: |
           sudo -n unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
-            env PATH="$PATH" npm run secretlint
+            env PATH="$PATH" pnpm run secretlint

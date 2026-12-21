@@ -4,13 +4,13 @@
 
 ## 手元で動かす
 
-Node.js 26（開発時26.13.0）とnpmを使用します。`.npmrc` は依存パッケージの公開後3日待機とinstall scripts拒否を設定しています。明示的に実行するVoid CLIで必要な準備を行います。
+Node.js 26（開発時26.13.0）とpnpm 12.21.0を使用します。`pnpm-workspace.yaml` は依存パッケージの公開後3日待機とinstall scripts拒否を設定しています。明示的に実行するVoid CLIで必要な準備を行います。
 
 ```sh
-npm ci --ignore-scripts
-npm run typecheck
-npm run db:migrate:local
-npm run dev
+pnpm install --frozen-lockfile
+pnpm run typecheck
+pnpm run db:migrate:local
+pnpm run dev
 ```
 
 `http://localhost:5173` を開きます。ローカルD1のデータは `.void` / `.wrangler` の開発用ストレージへ保存されます。これらを削除するとローカルデータが失われます。
@@ -42,8 +42,8 @@ DEPLOY_D1_ID=your-existing-database-uuid
 ```sh
 npx --no-install void cloudflare login
 npx --no-install void cloudflare status
-npm run build
-npm run deploy
+pnpm run build
+pnpm run deploy
 ```
 
 デプロイは既存対象へマイグレーションとアップロードを行うため、事前に対象を確認してください。既存環境への更新手順ではD1の自動新規作成に依存しません。別環境の導入時は先にD1を用意し、その名前・IDを設定します。
@@ -65,7 +65,7 @@ Cloudflare Accessで作成用とMCP用の2アプリ・本人限定ポリシー�
 
 ```sh
 npx --no-install void db generate
-npm run db:migrate:local
+pnpm run db:migrate:local
 ```
 
 `db/migrations` の最初のmessagesテーブルはscaffolder由来で、次のマイグレーションで削除しています。削除許可はこの空の初期テーブルに限定されています。日程調整用テーブルは別の生成マイグレーションです。既存データのある環境で履歴を書き換えないでください。
@@ -104,17 +104,17 @@ APIとMCPは `server/service.ts` の共通サービスを呼びます。Zodの�
 ## 確認コマンド
 
 ```sh
-npm run typecheck
-npm run fmt:check
-npm run lint
-npm test
-npm run build
-npm run test:integration
-npm run secretlint
+pnpm run typecheck
+pnpm run fmt:check
+pnpm run lint
+pnpm run test
+pnpm run build
+pnpm run test:integration
+pnpm run secretlint
 npm audit
 ```
 
-`npm test` は実RSA署名fixtureによる認証境界と、マイグレーションを適用したSQLiteで拒否時のDB不変・公開回答・SDKの回帰を確認します。実Cloudflare署名・OAuthの代用にはしません。
+`pnpm run test` は実RSA署名fixtureによる認証境界と、マイグレーションを適用したSQLiteで拒否時のDB不変・公開回答・SDKの回帰を確認します。実Cloudflare署名・OAuthの代用にはしません。
 
 `test:integration` は別ポート5197で実Worker/D1を起動し、設定未完了503・旧作成API410・公開案内・redirectを確認後、再起動して同じ検査を行います。通常の未構成状態では認証後の作成・MCP操作を実行せず、その旨を出力します。有効な実Access assertionを `ACCESS_CREATE_ASSERTION` / `ACCESS_MCP_ASSERTION` 環境変数で別々に渡した場合だけ、従来の作成・回答・管理・MCP操作・再起動後保存値比較も実行します。assertionはファイル・引数・ログに残さないでください。公開環境で実行すると合成データを作るため、対象を確認してください。
 

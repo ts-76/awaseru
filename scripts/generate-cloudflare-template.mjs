@@ -40,11 +40,21 @@ for (const source of sources) {
 }
 for (const name of ["build.mjs", "wrangler.json"])
   add(name, readFileSync(join(root, "scripts/cloudflare-template", name)));
-for (const name of ["package-lock.json", ".node-version", ".npmrc"])
+for (const name of [
+  "pnpm-lock.yaml",
+  ".node-version",
+  "pnpm-workspace.yaml",
+  ".secretlintrc.json",
+  ".secretlintignore",
+])
   add(name, readFileSync(join(root, name)));
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 pkg.scripts = {
-  postinstall: "cd app && void prepare",
+  lint: "vp lint app build.mjs",
+  format: "vp fmt app build.mjs '!app/db/migrations/**'",
+  "format:check": "vp fmt --check app build.mjs '!app/db/migrations/**'",
+  "lint:secrets": pkg.scripts["lint:secrets"],
+  check: "pnpm run lint:secrets && pnpm run lint && pnpm run format:check && pnpm run build",
   build: "node build.mjs",
   deploy:
     "wrangler d1 migrations apply DB --remote --config wrangler.json && wrangler deploy --config wrangler.json",
@@ -67,9 +77,9 @@ add(
   `# awaseru — Cloudflare template
 
 This standalone directory deploys awaseru to your own Cloudflare account.
-Use Node.js 26 (see .node-version), install dependencies with npm ci, then run npm run build.
+Use Node.js 26 (see .node-version), install dependencies with pnpm install --frozen-lockfile, then run pnpm run build.
 Cloudflare's Deploy button provisions the DB binding and records its database ID in wrangler.json.
-npm run deploy applies D1 migrations by binding name DB, then publishes the Worker.
+pnpm run deploy applies D1 migrations by binding name DB, then publishes the Worker.
 
 After deployment, configure Cloudflare Access and the ACCESS_OWNER_EMAIL, ACCESS_TEAM_DOMAIN,
 ACCESS_CREATE_AUD and ACCESS_MCP_AUD Worker secrets. Until all four are valid, creation and MCP
@@ -79,7 +89,7 @@ See [setup instructions](https://github.com/ts-76/awaseru/blob/main/docs/deploy-
 and the [application README](https://github.com/ts-76/awaseru#readme).
 
 This directory is generated. To maintain the original template, edit the main application in
-[ts-76/awaseru](https://github.com/ts-76/awaseru), run npm run template:generate there,
+[ts-76/awaseru](https://github.com/ts-76/awaseru), run pnpm run template:generate there,
 and commit the generated changes. The standalone clone does not include that generator.
 `,
 );
@@ -101,7 +111,7 @@ if (process.argv.includes("--check")) {
   const extra = inventory(target).filter((path) => !expected.has(path));
   if (differences.length || extra.length)
     throw new Error(
-      `Cloudflare template is stale. Run npm run template:generate. Changed: ${[...differences, ...extra].join(", ")}`,
+      `Cloudflare template is stale. Run pnpm run template:generate. Changed: ${[...differences, ...extra].join(", ")}`,
     );
   console.log(`Cloudflare template matches main source (${expected.size} files).`);
 } else {
