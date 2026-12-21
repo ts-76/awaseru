@@ -50,9 +50,10 @@ for (const name of [
   add(name, readFileSync(join(root, name)));
 const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf8"));
 pkg.scripts = {
-  lint: "vp lint app build.mjs",
-  format: "vp fmt app build.mjs '!app/db/migrations/**'",
-  "format:check": "vp fmt --check app build.mjs '!app/db/migrations/**'",
+  lint: "vp lint --config app/vite.config.ts app build.mjs",
+  format: "vp fmt --config app/vite.config.ts app build.mjs '!app/db/migrations/**'",
+  "format:check":
+    "vp fmt --config app/vite.config.ts --check app build.mjs '!app/db/migrations/**'",
   "lint:secrets": pkg.scripts["lint:secrets"],
   check: "pnpm run lint:secrets && pnpm run lint && pnpm run format:check && pnpm run build",
   build: "node build.mjs",
