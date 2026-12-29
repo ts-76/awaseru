@@ -1345,7 +1345,9 @@ describe("計算項目（U10・R23）", () => {
     expect(saved.ownResponse.computed).toEqual({ per_seat: { status: "ok", value: "500" } });
     expect(saved.poll.responses[0]!.computed).toEqual({});
     // The definition (labels, expressions) is public; results are not.
-    expect(JSON.stringify((await service.get(p.id)).responses)).not.toMatch(/500|per_seat|seats/);
+    // Match the private amount as a JSON value, not digits inside a random response ID.
+    const privateResult = /"500"|[:,[]500(?=[,}\]])|per_seat|seats/;
+    expect(JSON.stringify((await service.get(p.id)).responses)).not.toMatch(privateResult);
     // MCP: another user gets the shared view; the owner gets the organizer view.
     const other = new SchedulingService(adapter, "someone-else");
     expect(await other.mcpView(p.id)).toMatchObject({ access: "public" });
@@ -1368,7 +1370,8 @@ describe("計算項目（U10・R23）", () => {
     );
     const shared = await service.get(p.id);
     expect(shared.responses[0]!.computed).toEqual({});
-    expect(JSON.stringify(shared.responses)).not.toMatch(/error|500|per_seat/);
+    expect(JSON.stringify(shared.responses)).not.toMatch(privateResult);
+    expect(JSON.stringify(shared.responses)).not.toContain("error");
     const organizer = await service.organizerView(p.id, b.adminKey);
     expect(organizer.responses[0]!.computed).toEqual({ per_seat: { status: "error" } });
     expect(organizer.responses[0]!.values).toEqual({ availability: { s1: "no" }, meal: "a" });
