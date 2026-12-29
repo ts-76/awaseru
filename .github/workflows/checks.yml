@@ -37,4 +37,4 @@ jobs:
       - name: Scan project offline with Secretlint
         run: |
           sudo -n unshare --net -- setpriv --reuid="$(id -u)" --regid="$(id -g)" --init-groups \
-            env PATH="$PATH" pnpm run secretlint
+            env PATH="$PATH" "$(node -p process.execPath)" node_modules/secretlint/bin/secretlint.js "**/*"
