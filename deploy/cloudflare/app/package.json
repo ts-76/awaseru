@@ -23,7 +23,9 @@
     "format": "vp fmt",
     "format:check": "vp fmt --check",
     "check": "vp run lint:secrets && vp run lint && vp run format:check && vp run typecheck && vp run test && vp run template:check",
-    "verify": "vp run check && vp run build"
+    "verify": "vp run check && vp run build",
+    "deploy:dry-run": "vp run template:check && vp run template:verify",
+    "verify:release": "vp run verify && vp run deploy:dry-run"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
