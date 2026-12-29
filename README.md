@@ -66,10 +66,10 @@ codex mcp login awaseru
 Node.js 26とpnpm 12.21.0を使います。Void 1.13.1、React 19、Vite+で構成しています。
 
 ```sh
-pnpm install --frozen-lockfile
-pnpm run typecheck
-pnpm run db:migrate:local
-pnpm run dev
+vp install --frozen-lockfile
+vp run typecheck
+vp run db:migrate:local
+vp run dev
 ```
 
 `http://localhost:5173` を開きます。認証設定なしでもローカルでビルドできますが、新規作成とMCPにはAccessの有効な認証が必要です。
@@ -87,6 +87,6 @@ pnpm run dev
 
 ## 開発時のチェック
 
-pnpm 12.21.0 で `pnpm install --frozen-lockfile` を実行します。依存パッケージの新しいバージョンは公開から3日後に採用でき、インストール時のスクリプトは無効です。
+pnpm 12.21.0 で `vp install --frozen-lockfile` を実行します。依存パッケージの新しいバージョンは公開から3日後に採用でき、インストール時のスクリプトは無効です。
 
-`pnpm run check` でまとめて検査します。個別に実行する場合は `pnpm run lint:secrets`（Secretlint）、`pnpm run lint`（Oxlint）、`pnpm run format:check`（Oxfmt）を使います。`pnpm run format` で整形できます。
+`vp run check` でまとめて検査します。個別に実行する場合は `vp run lint:secrets`（Secretlint）、`vp run lint`（Oxlint）、`vp run format:check`（Oxfmt）を使います。`vp run format` で整形できます。

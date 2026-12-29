@@ -12,7 +12,7 @@
     "fmt:check": "vp fmt --check",
     "test": "vp test run --config vitest.config.ts",
     "db:migrate:local": "void db migrate",
-    "secretlint": "pnpm run lint:secrets",
+    "secretlint": "vp run lint:secrets",
     "smoke": "node scripts/smoke.mjs",
     "deploy": "void deploy --platform cloudflare",
     "test:integration": "node scripts/integration.mjs",
@@ -22,7 +22,8 @@
     "lint:secrets": "secretlint \"**/*\"",
     "format": "vp fmt",
     "format:check": "vp fmt --check",
-    "check": "pnpm run lint:secrets && pnpm run lint && pnpm run format:check && pnpm run typecheck && pnpm run test && pnpm run template:check"
+    "check": "vp run lint:secrets && vp run lint && vp run format:check && vp run typecheck && vp run test && vp run template:check",
+    "verify": "vp run check && vp run build"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
