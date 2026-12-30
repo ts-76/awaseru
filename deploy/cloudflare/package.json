@@ -13,8 +13,8 @@
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.2",
-    "hono": "^4.13.26",
-    "jose": "6.2.15",
+    "hono": "5.0.3",
+    "jose": "6.3.1",
     "react": "^19.2.4",
     "react-dom": "^19.2.4",
     "zod": "^4.6.7"
@@ -30,7 +30,7 @@
     "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
     "vite-plus": "1.12.0",
     "void": "1.21.1",
-    "wrangler": "4.158.0"
+    "wrangler": "4.176.0"
   },
   "packageManager": "pnpm@12.21.0",
   "cloudflare": {
