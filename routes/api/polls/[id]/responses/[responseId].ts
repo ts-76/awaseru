@@ -4,6 +4,8 @@ export const PATCH = defineHandler((c) =>
   execute(c, async (s) => {
     const input = await c.req.json();
     const saved = await s.update(c.req.param("id")!, c.req.param("responseId")!, input, bearer(c));
-    return Object.hasOwn(input, "answers") ? saved.poll : saved;
+    return input !== null && typeof input === "object" && Object.hasOwn(input, "answers")
+      ? saved.poll
+      : saved;
   }),
 );
