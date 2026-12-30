@@ -186,8 +186,8 @@ importers:
         specifier: 1.32.2
         version: 1.32.2(supports-color@10.2.2)(zod@4.6.7)
       hono:
-        specifier: 5.0.3
-        version: 5.0.3
+        specifier: 5.0.6
+        version: 5.0.6
       jose:
         specifier: 6.3.1
         version: 6.3.1
@@ -212,7 +212,7 @@ importers:
         version: 19.3.0(@types/react@19.3.0)
       '@void/react':
         specifier: 1.21.1
-        version: 1.21.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(oxc-transform-react@0.156.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(void@1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.3)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7))
+        version: 1.21.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(oxc-transform-react@0.156.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(void@1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.6)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7))
       oxc-transform-react:
         specifier: 0.156.0
         version: 0.156.0
@@ -230,7 +230,7 @@ importers:
         version: 1.12.0(@types/node@26.6.5)(@vitest/ui@5.1.2)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1)
       void:
         specifier: 1.21.1
-        version: 1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.3)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7)
+        version: 1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.6)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7)
       wrangler:
         specifier: 4.176.0
         version: 4.176.0(@types/node@26.6.5)(vitest@5.1.2)
@@ -2448,8 +2448,8 @@ packages:
     resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
     engines: {node: '>=16.9.0'}
 
-  hono@5.0.3:
-    resolution: {integrity: sha512-2xMH6gh8+aX9cAOtx+IflNZIwEHP5tvs7ENACWW07kyAIAdSqKl3XkfcTvZLfIgmAuPvhOSVcCW6toMOMpHANw==}
+  hono@5.0.6:
+    resolution: {integrity: sha512-1mYlei4WmYX7vg/+hN1Ok4MLmC2U6quQBOG4xBfwVIuAzmfWMckdF8N7oNqRNZrsGLF7iuhMvvxt660gf/C5SQ==}
     engines: {node: '>=22.12.0'}
 
   hosted-git-info@9.0.3:
@@ -3702,13 +3702,13 @@ snapshots:
   '@esbuild/win32-x64@0.28.2':
     optional: true
 
-  '@hono/bun@1.0.3(hono@5.0.3)':
+  '@hono/bun@1.0.3(hono@5.0.6)':
     dependencies:
-      hono: 5.0.3
+      hono: 5.0.6
 
-  '@hono/deno@1.0.6(hono@5.0.3)':
+  '@hono/deno@1.0.6(hono@5.0.6)':
     dependencies:
-      hono: 5.0.3
+      hono: 5.0.6
 
   '@hono/node-server@2.1.13(hono@4.13.28)':
     dependencies:
@@ -4449,13 +4449,13 @@ snapshots:
       '@void/deploy-core': 1.21.1
       pathslash: 0.1.0
 
-  '@void/react@1.21.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(oxc-transform-react@0.156.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(void@1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.3)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7))':
+  '@void/react@1.21.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(oxc-transform-react@0.156.0)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(void@1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.6)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7))':
     dependencies:
       '@vitejs/plugin-react': 6.3.1(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(oxc-transform-react@0.156.0)
       react: 19.3.1
       react-dom: 19.3.1(react@19.3.1)
       vite: '@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1)'
-      void: 1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.3)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7)
+      void: 1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.6)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7)
     transitivePeerDependencies:
       - '@rolldown/plugin-babel'
       - babel-plugin-react-compiler
@@ -5014,7 +5014,7 @@ snapshots:
 
   hono@4.13.28: {}
 
-  hono@5.0.3: {}
+  hono@5.0.6: {}
 
   hosted-git-info@9.0.3:
     dependencies:
@@ -5897,7 +5897,7 @@ snapshots:
     transitivePeerDependencies:
       - msw
 
-  void@1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.3)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7):
+  void@1.21.1(@types/node@26.6.5)(@types/react@19.3.0)(@voidzero-dev/vite-plus-core@8.4.5000(@types/node@26.6.5)(esbuild@0.28.2)(jiti@2.7.0)(tsx@4.23.15)(typescript@7.0.2)(yaml@2.9.1))(arktype@3.0.4)(hono@5.0.6)(kysely@0.29.9)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(valibot@1.6.0(typescript@7.0.2))(vitest@5.1.2)(workerd@1.20261216.1)(zod@4.6.7):
     dependencies:
       '@cloudflare/build-output-utils': 1.0.5
       '@cloudflare/config': 1.3.1
@@ -5908,8 +5908,8 @@ snapshots:
       '@cloudflare/workers-auth': 0.20.4(vitest@5.1.2)
       '@cloudflare/workers-types': 5.20261223.1
       '@cloudflare/workers-utils': 0.67.1(vitest@5.1.2)
-      '@hono/bun': 1.0.3(hono@5.0.3)
-      '@hono/deno': 1.0.6(hono@5.0.3)
+      '@hono/bun': 1.0.3(hono@5.0.6)
+      '@hono/deno': 1.0.6(hono@5.0.6)
       '@napi-rs/keyring': 2.1.3
       '@void/deploy-cloudflare': 1.21.1
       '@void/deploy-core': 1.21.1
@@ -5929,7 +5929,7 @@ snapshots:
       esbuild: 0.28.2
       get-tsconfig: 4.14.8
       gray-matter: 4.0.3
-      hono: 5.0.3
+      hono: 5.0.6
       ignore: 7.0.18
       jiti: 2.7.0
       jose: 6.3.1
